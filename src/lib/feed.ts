@@ -58,8 +58,15 @@ function unpack(raw: string) {
 type SocketCtor = new (url: string, options?: { headers?: Record<string, string> }) => WebSocket;
 
 function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
-  const spec = SERIES[timeframe];
-  const hit = slots.get(timeframe);
+  return loadBars(timeframe, SERIES[timeframe]);
+}
+
+function loadMinute(): Promise<Candle[]> {
+  return loadBars("1m", { resolution: "1", bars: 4500, seconds: 60 }).catch(() => []);
+}
+
+function loadBars(key: string, spec: { resolution: string; bars: number; seconds: number }): Promise<Candle[]> {
+  const hit = slots.get(key);
   if (hit && Date.now() - hit.at < TTL && hit.candles.length >= 40) return Promise.resolve(hit.candles);
   const Socket = WebSocket as unknown as SocketCtor;
   return new Promise((resolve, reject) => {
@@ -95,7 +102,7 @@ function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
         reject(new FeedError("TradingView returned too few XAUUSD candles"));
         return;
       }
-      slots.set(timeframe, { at: Date.now(), candles });
+      slots.set(key, { at: Date.now(), candles });
       resolve(candles);
     };
     socket.addEventListener("open", () => {
@@ -135,10 +142,11 @@ function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
 }
 
 export async function loadMarket(timeframe: Timeframe): Promise<MarketBundle> {
-  const [chart, fine, h4] = await Promise.all([
+  const [chart, fine, h4, minute] = await Promise.all([
     loadSeries(timeframe),
     timeframe === "5m" ? Promise.resolve(null) : loadSeries("5m"),
     timeframe === "4H" ? Promise.resolve(null) : loadSeries("4H"),
+    loadMinute(),
   ]);
   return {
     symbol: SYMBOL,
@@ -149,6 +157,7 @@ export async function loadMarket(timeframe: Timeframe): Promise<MarketBundle> {
     chart,
     fine: fine ?? chart,
     h4: h4 ?? chart,
+    minute,
   };
 }
 

@@ -21,10 +21,22 @@ import type {
 
 const OPEN_SESSIONS: SessionId[] = ["asia", "europe", "usMorning"];
 const OPEN_WINDOW = 90 * 60;
-/** First target has to clear the entry by about two dollars. Nearer prices are noise. */
-const MIN_BEYOND = 2;
+/** First target has to clear the entry by at least this many dollars, and by half the risk. */
+const MIN_TP1_DOLLARS = 3;
+const MIN_TP1_R = 0.5;
+/** Later targets sit at least one R apart. A strong trend uses the wider of that and 1.5 ATR. */
+const TARGET_GAP_R = 1;
+const STRONG_GAP_ATR = 1.5;
 /** Prices this close are the same zone, so the trade does not stop twice inside it. */
 const MERGE_GAP = 1.5;
+/**
+ * A zone entry may travel as far as the first IFVG or internal CHoCH, and at
+ * least 1.2 ATR, but never more than half the path from the sweep to the next pool.
+ */
+const LATE_FRACTION = 0.5;
+const LATE_ATR = 1.5;
+/** A 1-minute reversal has to print within half an hour of the 5-minute wick. */
+const SWEEP_FOLLOW = 30 * 60;
 /** Preferred stop distance. Drop to the tight floor when $10 would make TP1 pay less than 1R. */
 const MIN_STOP = 10;
 const TIGHT_STOP = 5;
@@ -60,15 +72,18 @@ export function chooseStop(direction: "buy" | "sell", entry: number, structural:
 }
 
 /**
- * Walk the chart zone by zone. TP1 is the nearest zone at least $2 beyond the entry.
- * The next two targets are the next distinct zones. Levels within $1.50 belong to one zone.
- * R multiples are used only when that direction has no chart level at all.
+ * TP1 is the nearest zone at least max($3, 0.5R) beyond the entry.
+ * Each later target is at least about 1R past the previous one. In a strong trend
+ * that gap is the wider of 1R and 1.5 ATR, so the trade aims at the farther pools.
+ * Levels within $1.50 belong to one zone. R multiples are used when that
+ * direction has no zone far enough to be a target.
  */
 export function selectTargets(
   anchors: Anchor[],
   direction: "buy" | "sell",
   entry: number,
   stop: number,
+  options?: { strong?: boolean; atr?: number },
 ): SignalTarget[] {
   const risk = Math.abs(entry - stop);
   const sign = direction === "buy" ? 1 : -1;
@@ -76,22 +91,43 @@ export function selectTargets(
     .filter((anchor) => Number.isFinite(anchor.price) && (anchor.price - entry) * sign > 1e-6)
     .sort((a, b) => (a.price - b.price) * sign);
   if (!beyond.length) {
+    const step = Math.max(risk, MIN_TP1_DOLLARS);
     return [1, 2, 3].map((multiple) => ({
-      price: money(entry + sign * multiple * risk),
-      rr: multiple,
+      price: money(entry + sign * multiple * step),
+      rr: risk > 0 ? money((multiple * step) / risk) : multiple,
       source: "r" as const,
     }));
   }
-  const eligible = beyond.filter((anchor) => (anchor.price - entry) * sign + 1e-9 >= MIN_BEYOND);
+  const minTp1 = Math.max(MIN_TP1_DOLLARS, MIN_TP1_R * risk);
+  const gap = Math.max(risk * TARGET_GAP_R, options?.strong ? (options.atr ?? 0) * STRONG_GAP_ATR : 0);
+  const eligible = beyond.filter((anchor) => (anchor.price - entry) * sign + 1e-9 >= minTp1);
   const zones: Anchor[] = [];
-  let lastPrice: number | null = null;
+  let cluster = Number.NaN;
   for (const anchor of eligible) {
-    if (lastPrice === null || Math.abs(anchor.price - lastPrice) > MERGE_GAP + 1e-9) zones.push(anchor);
-    lastPrice = anchor.price;
+    if (zones.length && Math.abs(anchor.price - cluster) <= MERGE_GAP + 1e-9) {
+      cluster = anchor.price;
+      continue;
+    }
+    const previous = zones[zones.length - 1];
+    if (previous && Math.abs(anchor.price - previous.price) + 1e-9 < gap) {
+      cluster = anchor.price;
+      continue;
+    }
+    zones.push(anchor);
+    cluster = anchor.price;
+    if (zones.length === 3) break;
   }
-  return zones.slice(0, 3).map((anchor) => ({
+  if (!zones.length) {
+    const step = Math.max(risk, MIN_TP1_DOLLARS);
+    return [1, 2, 3].map((multiple) => ({
+      price: money(entry + sign * multiple * step),
+      rr: risk > 0 ? money((multiple * step) / risk) : multiple,
+      source: "r" as const,
+    }));
+  }
+  return zones.map((anchor) => ({
     price: money(anchor.price),
-    rr: money(Math.abs(anchor.price - entry) / risk),
+    rr: risk > 0 ? money(Math.abs(anchor.price - entry) / risk) : 0,
     source: "liquidity" as const,
     kind: anchor.kind,
     session: anchor.session,
@@ -154,11 +190,14 @@ function placeTargets(
   direction: "buy" | "sell",
   entry: number,
   structural: number,
+  options?: { fixedStop?: boolean; strong?: boolean; atr?: number },
 ) {
   const anchors = chartAnchors(input, direction, entry);
-  const preview = selectTargets(anchors, direction, entry, Math.max(Math.abs(entry - structural), MIN_STOP));
-  const stop = chooseStop(direction, entry, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
-  return { stop, targets: selectTargets(anchors, direction, entry, stop) };
+  const preview = selectTargets(anchors, direction, entry, Math.max(Math.abs(entry - structural), MIN_STOP), options);
+  const stop = options?.fixedStop
+    ? money(structural)
+    : chooseStop(direction, entry, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
+  return { stop, targets: selectTargets(anchors, direction, entry, stop, options) };
 }
 
 function settle(signal: Signal, candles: Candle[]) {
@@ -327,9 +366,10 @@ function orbOf(candles: Candle[], start: number) {
 function makeSignal(
   partial: Omit<Signal, "tpHit" | "targetHitAt" | "status" | "stoppedLater" | "exitTime" | "stopHitAt">,
   candles: Candle[],
+  minRisk = TIGHT_STOP,
 ): Signal | null {
   const risk = Math.abs(partial.entry - partial.stop);
-  if (risk + 1e-6 < TIGHT_STOP) return null;
+  if (risk + 1e-6 < minRisk) return null;
   if (partial.direction === "buy" && !(partial.stop < partial.entry)) return null;
   if (partial.direction === "sell" && !(partial.stop > partial.entry)) return null;
   if (!partial.targets.length) return null;
@@ -345,6 +385,8 @@ function makeSignal(
 
 export function buildSignals(input: {
   fine: Candle[];
+  /** Closed 1-minute bars used only to confirm a 5-minute sweep. */
+  minute?: Candle[];
   levels: LiquidityLevel[];
   zones: Zone[];
   gaps: Gap[];
@@ -459,7 +501,7 @@ export function buildSignals(input: {
   }
 
   const structure = readStructure(candles, 3);
-  signals.push(...zoneReactions(candles, input, structure.swings));
+  signals.push(...zoneReactions(candles, input.minute ?? [], input, structure.swings));
   return signals.map((signal) => extendSignal(signal, candles, structure.events, structure.swings, input.levels, input.vwap ?? [])).sort((a, b) => b.time - a.time);
 }
 
@@ -662,10 +704,10 @@ function firstRetest(
 }
 
 const MINOR_PIVOT = 1;
-const MINOR_BARS = 18;
-/** A structure break farther than this is not the nearby swing. */
-const NEAR_ATR = 2;
+const MINOR_BARS = 12;
 const EXTREME = 0.75;
+const ZONE_STOP_MIN = 2.5;
+const ZONE_STOP_MAX = 3.5;
 const STRONG_KINDS = new Set<LiquidityLevel["kind"]>(["pdh", "pdl", "sessionHigh", "sessionLow", "h4High", "h4Low", "eqHigh", "eqLow"]);
 
 type ZoneHit = { key: string; edge: number; extreme: number; strong: boolean };
@@ -699,15 +741,55 @@ function causalRange(swings: Swing[], index: number) {
   return { high, low };
 }
 
-function nearbyBreak(swings: Swing[], index: number, kind: "high" | "low", close: number, volatility: number) {
+/** Most recent 1-bar or 2-bar fractal of the push into the sweep. Known only after it confirms. */
+function internalBreak(candles: Candle[], index: number, direction: "buy" | "sell", fromTime: number) {
+  const kind = direction === "sell" ? "low" : "high";
   let swing: Swing | null = null;
-  for (const item of swings) {
-    if (item.kind !== kind || item.index + MINOR_PIVOT >= index || item.index <= index - MINOR_BARS) continue;
-    if (kind === "high" ? !(close > item.price) : !(close < item.price)) continue;
-    if (Math.abs(close - item.price) > NEAR_ATR * volatility) continue;
-    if (!swing || item.index > swing.index) swing = item;
+  for (const pivot of [1, 2]) {
+    for (const item of detectSwings(candles, pivot)) {
+      if (item.kind !== kind || item.time < fromTime || item.index + pivot >= index || item.index <= index - 40) continue;
+      if (!swing || item.index > swing.index) swing = item;
+    }
   }
-  return swing;
+  if (!swing) return false;
+  const close = candles[index].close;
+  return direction === "sell" ? close < swing.price : close > swing.price;
+}
+
+/**
+ * The chart calls a gap an IFVG only when a later close goes through it
+ * before a wick merely fills it. Sells invert a bullish gap; buys invert a bearish one.
+ */
+function invertsGap(candles: Candle[], index: number, direction: "buy" | "sell", volatility: number, lookback = 40) {
+  const minGap = Math.max(volatility * 0.08, 0.3);
+  const want = direction === "sell" ? "up" : "down";
+  const close = candles[index].close;
+  for (let cursor = Math.max(2, index - lookback); cursor < index; cursor += 1) {
+    const left = candles[cursor - 2];
+    const right = candles[cursor];
+    if (!left?.closed || !right.closed) continue;
+    let low = 0;
+    let high = 0;
+    let dir: "up" | "down" | null = null;
+    if (right.low - left.high >= minGap) {
+      dir = "up";
+      low = left.high;
+      high = right.low;
+    } else if (left.low - right.high >= minGap) {
+      dir = "down";
+      low = right.high;
+      high = left.low;
+    }
+    if (dir !== want) continue;
+    let skipped = false;
+    for (let later = cursor + 1; later < index; later += 1) {
+      const bar = candles[later];
+      if (dir === "up" ? bar.close < low || bar.low <= low : bar.close > high || bar.high >= high) skipped = true;
+    }
+    if (skipped) continue;
+    if (dir === "up" ? close < low : close > high) return true;
+  }
+  return false;
 }
 
 function openBands(candles: Candle[], index: number, minGap: number) {
@@ -750,39 +832,39 @@ function reactionZone(
   direction: "buy" | "sell",
   volatility: number,
 ): ZoneHit | null {
-  const start = Math.max(0, index - 2);
-  const window = candles.slice(start, index + 1);
-  const extreme = direction === "buy" ? Math.min(...window.map((item) => item.low)) : Math.max(...window.map((item) => item.high));
-  const close = candles[index].close;
+  const candle = candles[index];
+  const extreme = direction === "buy" ? candle.low : candle.high;
   const hits: ZoneHit[] = [];
   const add = (key: string, edge: number, strong: boolean) => {
-    const reclaimed = direction === "buy" ? close > edge && extreme < edge : close < edge && extreme > edge;
-    if (!reclaimed) return;
+    const took = direction === "buy" ? extreme < edge : extreme > edge;
+    if (!took) return;
     hits.push({ key, edge, extreme, strong });
   };
   for (const level of input.levels) {
-    if (level.formedAt >= candles[start].time) continue;
+    if (level.formedAt >= candle.time) continue;
     const sellSide = level.side === "sell";
     if (direction === "buy" ? !sellSide : sellSide) continue;
     add(`lvl-${level.id}`, level.price, STRONG_KINDS.has(level.kind));
   }
   for (const swing of minor) {
     const wanted = direction === "buy" ? "low" : "high";
-    if (swing.kind !== wanted || swing.index + MINOR_PIVOT >= start || swing.index <= index - MINOR_BARS) continue;
+    if (swing.kind !== wanted || swing.index + MINOR_PIVOT >= index || swing.index <= index - MINOR_BARS) continue;
     add(`sw-${swing.time}`, swing.price, false);
   }
   for (const band of openBands(candles, index, Math.max(volatility * 0.08, 0.3))) {
-    const edge = direction === "buy" ? band.high : band.low;
+    const edge = direction === "buy" ? band.low : band.high;
     if (direction === "buy" && band.dir !== "up") continue;
     if (direction === "sell" && band.dir !== "down") continue;
     add(`band-${band.index}-${band.low.toFixed(2)}`, edge, false);
   }
   for (const orb of input.orbs ?? []) {
-    if (candles[start].time <= orb.end) continue;
+    if (candle.time <= orb.end) continue;
     add(`orb-${orb.id}`, direction === "buy" ? orb.low : orb.high, false);
   }
-  hits.sort((a, b) => Number(b.strong) - Number(a.strong) || (b.edge - a.edge) * (direction === "buy" ? 1 : 1));
-  return hits[0] ?? null;
+  hits.sort((a, b) => Math.abs(a.edge - extreme) - Math.abs(b.edge - extreme) || Number(b.strong) - Number(a.strong));
+  const nearest = hits[0];
+  if (!nearest) return null;
+  return hits.find((hit) => hit.strong && Math.abs(hit.edge - extreme) <= Math.abs(nearest.edge - extreme) + 1.5) ?? nearest;
 }
 
 function atStrongExtreme(zone: ZoneHit, direction: "buy" | "sell", range: { high: number; low: number } | null) {
@@ -793,13 +875,75 @@ function atStrongExtreme(zone: ZoneHit, direction: "buy" | "sell", range: { high
   return direction === "sell" ? position >= EXTREME : position <= 1 - EXTREME;
 }
 
+function oppositePool(
+  input: { levels: LiquidityLevel[]; zones: Zone[]; gaps: Gap[]; range?: DealingRange | null; vwap?: VwapPoint[]; orbs?: Orb[] },
+  direction: "buy" | "sell",
+  extreme: number,
+) {
+  const sign = direction === "buy" ? 1 : -1;
+  const pools = chartAnchors(input, direction, extreme)
+    .filter((anchor) => (anchor.price - extreme) * sign >= MIN_TP1_DOLLARS)
+    .sort((a, b) => (a.price - b.price) * sign);
+  return pools[0]?.price ?? null;
+}
+
+/** At most 1.5 times the 5-minute ATR, and never more than half the path to the next pool. */
+function enteredLate(entry: number, extreme: number, opposite: number | null, volatility: number) {
+  const traveled = Math.abs(entry - extreme);
+  if (traveled > LATE_ATR * volatility) return true;
+  if (opposite === null) return false;
+  const leg = Math.abs(opposite - extreme);
+  return leg > 0 && traveled > LATE_FRACTION * leg;
+}
+
+function trendIsStrong(major: Swing[], index: number, direction: "buy" | "sell", bias: Trend, higher: Trend, volatility: number) {
+  const range = causalRange(major, index);
+  const impulse = range && volatility > 0 ? (range.high - range.low) / volatility : 0;
+  const aligned = direction === "buy" ? higher === "up" || (higher === "flat" && bias === "up") : higher === "down" || (higher === "flat" && bias === "down");
+  return aligned && impulse >= 2;
+}
+
 /**
- * All-day reactions. A closed candle must reclaim a liquidity zone and close
- * through a nearby minor swing. The next setup waits until that trade finishes,
- * and the same zone is skipped until price sweeps it again.
+ * All-day reactions. The sweep is a 5-minute wick. The entry is the first
+ * closed 1-minute bar within 30 minutes that inverts a 1-minute gap or
+ * breaks the 1-minute fractal of the push. The close has to stay within
+ * 1.5 times the 5-minute ATR and within half the path to the next pool.
  */
+function minuteTrigger(
+  minute: Candle[],
+  sweepTime: number,
+  direction: "buy" | "sell",
+  edge: number,
+  extreme: number,
+  opposite: number | null,
+  volatility: number,
+) {
+  const end = sweepTime + SWEEP_FOLLOW;
+  const pushFrom = sweepTime - SWEEP_FOLLOW;
+  let swept = false;
+  for (let index = 0; index < minute.length; index += 1) {
+    const bar = minute[index];
+    if (!bar.closed || bar.time < sweepTime || bar.time > end) continue;
+    if (direction === "sell" ? bar.high >= edge : bar.low <= edge) swept = true;
+    if (!swept) continue;
+    const oneMinute = atr(minute.slice(Math.max(0, index - 40), index + 1));
+    const gap = invertsGap(minute, index, direction, oneMinute > 0 ? oneMinute : volatility);
+    const broke = internalBreak(minute, index, direction, pushFrom);
+    if (!gap && !broke) continue;
+    const reversed = direction === "sell" ? bar.close < edge : bar.close > edge;
+    if (!reversed) continue;
+    if (enteredLate(bar.close, extreme, opposite, volatility)) return null;
+    const buffer = Math.min(ZONE_STOP_MAX, Math.max(ZONE_STOP_MIN, volatility * 0.5));
+    const stop = direction === "sell" ? extreme + buffer : extreme - buffer;
+    if (direction === "sell" ? bar.high >= stop : bar.low <= stop) continue;
+    return { time: bar.time, close: bar.close, trigger: gap ? ("ifvg" as const) : ("choch" as const), stop };
+  }
+  return null;
+}
+
 function zoneReactions(
   candles: Candle[],
+  minute: Candle[],
   input: {
     levels: LiquidityLevel[];
     zones: Zone[];
@@ -828,27 +972,31 @@ function zoneReactions(
     const volatility = atr(candles.slice(0, index + 1));
     if (!(volatility > 0)) continue;
     const bias = biasBefore(input.events, input.htfEvents, candle.time);
+    const higher = trendAt(input.htfEvents ?? [], candle.time);
     const range = causalRange(major, index);
-    const buySwing = nearbyBreak(minor, index, "high", candle.close, volatility);
-    const sellSwing = nearbyBreak(minor, index, "low", candle.close, volatility);
-    const candidates: { direction: "buy" | "sell"; zone: ZoneHit }[] = [];
-    if (buySwing) {
-      const zone = reactionZone(input, candles, minor, index, "buy", volatility);
-      if (zone) candidates.push({ direction: "buy", zone });
+    const candidates: { direction: "buy" | "sell"; zone: ZoneHit; trigger: "ifvg" | "choch"; time: number; close: number; stop: number }[] = [];
+    for (const direction of ["buy", "sell"] as const) {
+      const zone = reactionZone(input, candles, minor, index, direction, volatility);
+      if (!zone) continue;
+      const withTrend = bias === "flat" || (direction === "buy" ? bias === "up" : bias === "down");
+      if (!withTrend && !atStrongExtreme(zone, direction, range)) continue;
+      const trigger = minuteTrigger(
+        minute,
+        candle.time,
+        direction,
+        zone.edge,
+        zone.extreme,
+        oppositePool(input, direction, zone.extreme),
+        volatility,
+      );
+      if (!trigger || trigger.time <= lastTime) continue;
+      candidates.push({ direction, zone, ...trigger });
     }
-    if (sellSwing) {
-      const zone = reactionZone(input, candles, minor, index, "sell", volatility);
-      if (zone) candidates.push({ direction: "sell", zone });
-    }
-    const chosen = candidates
-      .filter((item) => {
-        const withTrend = bias === "flat" || (item.direction === "buy" ? bias === "up" : bias === "down");
-        return withTrend || atStrongExtreme(item.zone, item.direction, range);
-      })
-      .sort((a, b) => {
-        const rank = (direction: "buy" | "sell") => (bias === "flat" ? 0 : direction === "buy" ? (bias === "up" ? 0 : 1) : bias === "down" ? 0 : 1);
-        return rank(a.direction) - rank(b.direction);
-      })[0];
+    const chosen = candidates.sort((a, b) => {
+      const rank = (direction: "buy" | "sell") => (bias === "flat" ? 0 : direction === "buy" ? (bias === "up" ? 0 : 1) : bias === "down" ? 0 : 1);
+      if (a.time !== b.time) return a.time - b.time;
+      return rank(a.direction) - rank(b.direction);
+    })[0];
     if (!chosen) continue;
     if (chosen.zone.key === lastKey && index - lastIndex < 6) {
       let leftTheZone = false;
@@ -859,26 +1007,29 @@ function zoneReactions(
       }
       if (!leftTheZone) continue;
     }
-    const placed = placeTargets(input, chosen.direction, candle.close, chosen.zone.extreme);
+    const strong = trendIsStrong(major, index, chosen.direction, bias, higher, volatility);
+    const placed = placeTargets(input, chosen.direction, chosen.close, chosen.stop, { fixedStop: true, strong, atr: volatility });
     const signal = makeSignal(
       {
-        id: `zone-${chosen.direction}-${candle.time}`,
-        session: sessionAt(candle.time, input.nowSec),
+        id: `zone-${chosen.direction}-${chosen.time}`,
+        session: sessionAt(chosen.time, input.nowSec),
         direction: chosen.direction,
         kind: "zone",
-        time: candle.time,
-        entry: candle.close,
+        time: chosen.time,
+        entry: chosen.close,
         stop: placed.stop,
         targets: placed.targets,
         trend: bias,
+        trigger: chosen.trigger,
       },
       candles,
+      ZONE_STOP_MIN,
     );
     if (!signal) continue;
     found.push(signal);
     lastKey = chosen.zone.key;
     lastIndex = index;
-    lastTime = signal.time;
+    lastTime = chosen.time;
     lastEdge = chosen.zone.edge;
     lastDirection = chosen.direction;
     if (tradeFinished(signal) && signal.exitTime !== undefined) {

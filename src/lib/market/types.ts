@@ -162,6 +162,8 @@ export type Signal = {
   extended?: boolean;
   /** How an extended trade ended. Absent while the extension is still open. */
   extensionExit?: "trail" | "tp4";
+  /** What confirmed a zone entry: an inverted gap or an internal swing break. */
+  trigger?: "ifvg" | "choch";
 };
 
 export type JournalEntry = {
@@ -202,6 +204,8 @@ export type MarketBundle = {
   chart: Candle[];
   fine: Candle[];
   h4: Candle[];
+  /** One-minute bars for confirming a 5-minute sweep. Absent when the feed has none. */
+  minute?: Candle[];
 };
 
 export type Analysis = {

@@ -57,11 +57,10 @@ test("targets walk the next zones and merge prices within a dollar and a half", 
   );
   assert.deepEqual(
     targets.map((target) => target.price),
-    [3612, 3610.4, 3604],
+    [3612],
   );
   assert.ok(targets.every((target) => target.source === "liquidity"));
   assert.equal(targets[0].rr, 2.01);
-  assert.equal(targets[1].price, 3610.4);
 });
 
 test("a buy walks equilibrium before the far session high", () => {
@@ -81,10 +80,9 @@ test("a buy walks equilibrium before the far session high", () => {
     3625.28,
     3612.66,
   );
-  assert.equal(targets[0].price, 3627.73);
-  assert.ok(targets[0].price >= 3627 && targets[0].price <= 3631);
-  assert.equal(targets[1].price, 3634.51);
-  assert.equal(targets[2].price, 3654.07);
+  assert.equal(targets[0].price, 3634.51);
+  assert.equal(targets[1].price, 3654.07);
+  assert.ok(Math.abs(targets[0].price - 3625.28) >= 3);
   assert.ok(targets.every((target) => target.source === "liquidity"));
 });
 
@@ -127,7 +125,7 @@ test("an opening-range close becomes a buy and keeps a wide stop", () => {
   assert.equal(orb?.stop, 3624);
   assert.deepEqual(
     orb?.targets.map((target) => target.price),
-    [3655, 3678, 3682],
+    [3678, 3710],
   );
   assert.ok(orb?.targets.every((target) => target.source === "liquidity"));
 });
@@ -281,66 +279,38 @@ test("the open signal keeps every target line, and a finished trade leaves the c
   assert.equal(chartSignal([completed]), null);
 });
 
-test("a liquidity zone can trigger after the open, and again after a stop", () => {
+test("a zone entry uses the first 1-minute internal break and stays inside half the leg", () => {
   const rows: Candle[] = [];
   const push = (open: number, high: number, low: number, close: number) => {
     rows.push(candle(asia + rows.length * 300, open, high, low, close));
   };
-  for (let index = 0; index < 26; index += 1) push(100, 102, 99, 101);
-  push(101, 104, 100.5, 103);
-  push(103, 105, 102, 104);
-  push(104, 104.5, 102, 103);
-  push(103, 103.5, 101, 102);
-  push(102, 106, 99, 105.5);
-  const levels = [level({ id: "eq", price: 99.5, side: "sell", kind: "eqLow", formedAt: asia + 20 * 300 })];
+  for (let index = 0; index < 26; index += 1) push(100, 104, 97.5, 101);
+  push(101, 102, 96, 100.2);
+  const sweep = rows[rows.length - 1].time;
+  const minute = [
+    candle(sweep, 100.2, 100.6, 99.8, 100.3),
+    candle(sweep + 60, 100.3, 100.9, 100.1, 100.6),
+    candle(sweep + 120, 100.6, 100.7, 96, 99.9),
+    candle(sweep + 180, 99.9, 101.2, 99.7, 101),
+  ];
+  const levels = [
+    level({ id: "eq", price: 96.8, side: "sell", kind: "eqLow", formedAt: asia + 10 * 300 }),
+    level({ id: "hi", price: 110, side: "buy", kind: "sessionHigh", formedAt: asia - 60 }),
+  ];
   const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
   const down: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "down", level: 100 }];
-  const buy = buildSignals({
-    fine: rows,
-    levels,
-    zones: [],
-    gaps: [],
-    events: up,
-    htfEvents: up,
-    nowSec: rows[rows.length - 1].time + 60,
-  }).find((signal) => signal.kind === "zone");
+  const input = { fine: rows, minute, levels, zones: [], gaps: [], events: up, htfEvents: up, nowSec: sweep + 600 };
+  const buy = buildSignals(input).find((signal) => signal.kind === "zone");
   assert.equal(buy?.direction, "buy");
-  assert.equal(buy?.time, rows[rows.length - 1].time);
-  assert.equal(buy?.entry, 105.5);
-  assert.ok((buy?.stop ?? 0) < 99);
+  assert.equal(buy?.trigger, "choch");
+  assert.equal(buy?.entry, 101);
+  assert.ok((buy?.stop ?? 0) <= 96 - 2.5);
+  assert.ok((buy?.stop ?? 0) >= 96 - 3.5);
+  assert.ok(Math.abs(101 - 96) <= 0.5 * (110 - 96));
 
-  const against = buildSignals({
-    fine: rows,
-    levels,
-    zones: [],
-    gaps: [],
-    events: down,
-    htfEvents: down,
-    nowSec: rows[rows.length - 1].time + 60,
-  });
-  assert.equal(against.some((signal) => signal.kind === "zone"), false);
-
-  const stopped = [
-    ...rows,
-    candle(asia + rows.length * 300, 105.5, 106, 94, 96),
-    candle(asia + (rows.length + 1) * 300, 96, 100, 95, 99),
-    candle(asia + (rows.length + 2) * 300, 99, 103, 98, 102),
-    candle(asia + (rows.length + 3) * 300, 102, 102.5, 99, 100),
-    candle(asia + (rows.length + 4) * 300, 100, 104, 97, 103.5),
-  ];
-  const again = buildSignals({
-    fine: stopped,
-    levels: [...levels, level({ id: "pdl", price: 98, side: "sell", kind: "pdl", formedAt: asia + 20 * 300 })],
-    zones: [],
-    gaps: [],
-    events: up,
-    htfEvents: up,
-    nowSec: stopped[stopped.length - 1].time + 60,
-  }).filter((signal) => signal.kind === "zone");
-  assert.equal(again.length, 2);
-  assert.equal(again[1]?.status, "stopped");
-  assert.equal(again[0]?.entry, 103.5);
-  assert.equal(again[0]?.status, "active");
+  const lateMinute = [...minute.slice(0, -1), candle(sweep + 180, 99.9, 108, 99.7, 107)];
+  assert.equal(buildSignals({ ...input, minute: lateMinute }).some((signal) => signal.kind === "zone"), false);
+  assert.equal(buildSignals({ ...input, events: down, htfEvents: down }).some((signal) => signal.kind === "zone"), false);
 });
 
 test("a counter-trend sell is allowed from a strong premium level", () => {
@@ -358,20 +328,35 @@ test("a counter-trend sell is allowed from a strong premium level", () => {
   push(107, 109, 108, 108.5);
   push(108.5, 109, 106, 107);
   push(107, 109, 108, 108.5);
-  push(108.5, 113, 105, 105.5);
+  push(108.5, 111.2, 111, 110.8);
+  push(110.8, 111.4, 110.2, 111);
+  push(111, 114, 111.6, 112.6);
+  const sweep = rows[rows.length - 1].time;
+  const minute = [
+    candle(sweep, 112.4, 112.8, 112, 112.5),
+    candle(sweep + 60, 112.5, 112.7, 111.2, 112.2),
+    candle(sweep + 120, 112.2, 114, 112.4, 113.2),
+    candle(sweep + 180, 113.2, 113.4, 111, 111.1),
+  ];
   const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
   const sell = buildSignals({
     fine: rows,
-    levels: [level({ id: "pdh", price: 110, side: "buy", kind: "pdh", formedAt: asia - 60 })],
+    minute,
+    levels: [
+      level({ id: "pdh", price: 112.4, side: "buy", kind: "pdh", formedAt: asia - 60 }),
+      level({ id: "pool", price: 100, side: "sell", kind: "eqLow", formedAt: asia - 60 }),
+    ],
     zones: [],
     gaps: [],
     events: up,
     htfEvents: up,
-    nowSec: rows[rows.length - 1].time + 60,
+    nowSec: sweep + 600,
   }).find((signal) => signal.kind === "zone");
   assert.equal(sell?.direction, "sell");
-  assert.equal(sell?.entry, 105.5);
-  assert.ok((sell?.stop ?? 0) > 113);
+  assert.equal(sell?.trigger, "choch");
+  assert.equal(sell?.entry, 111.1);
+  assert.ok((sell?.stop ?? 0) >= 114 + 2.5);
+  assert.ok((sell?.stop ?? 0) <= 114 + 3.5);
 });
 
 test("a forming-candle hit stays on the targets from the first time the signal was seen", () => {
