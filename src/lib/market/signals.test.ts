@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatMichigan } from "../format";
-import { buildSignals, chooseStop, selectTargets } from "./signals";
-import type { Candle, LiquidityLevel } from "./types";
+import { buildSignals, chooseStop, entryOnChart, selectTargets, signalFocus, stopOnChart, targetOnChart } from "./signals";
+import type { Candle, LiquidityLevel, Signal } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
   return { time, open, high, low, close, volume: 1, closed };
@@ -139,6 +139,7 @@ test("a later tag of a spaced target is a hit, and a stop first is a stop", () =
   assert.equal(hit[0]?.targets[0].price, 3672);
   assert.equal(hit[0]?.status, "target");
   assert.equal(hit[0]?.tpHit, 1);
+  assert.equal(hit[0]?.targetHitAt[0], asia + 1200);
 
   const stopped = buildSignals({
     fine: [...base, candle(asia + 1200, 3648, 3655, 3620, 3625)],
@@ -150,6 +151,7 @@ test("a later tag of a spaced target is a hit, and a stop first is a stop", () =
   });
   assert.equal(stopped[0]?.status, "stopped");
   assert.equal(stopped[0]?.tpHit, 0);
+  assert.equal(stopped[0]?.stopHitAt, asia + 1200);
 });
 
 test("a candle that touches the stop and the target is not called either", () => {
@@ -209,4 +211,69 @@ test("a sweep without a far liquidity pool still gets R targets", () => {
       [3602.1, "r"],
     ],
   );
+});
+
+function trade(partial: Partial<Signal> & Pick<Signal, "id" | "time">): Signal {
+  return {
+    session: "europe",
+    direction: "buy",
+    kind: "orb",
+    entry: 3625.28,
+    stop: 3612.66,
+    targets: [
+      { price: 3627.3, rr: 0.16, source: "liquidity" },
+      { price: 3631.12, rr: 0.46, source: "liquidity" },
+    ],
+    tpHit: 0,
+    targetHitAt: [],
+    status: "active",
+    trend: "up",
+    stoppedLater: false,
+    ...partial,
+  };
+}
+
+test("only the newest open signal keeps chart lines, and a finished entry does not", () => {
+  const now = 1_000_000;
+  const current = trade({ id: "current", time: now - 60 });
+  const oldFinished = trade({
+    id: "old",
+    time: now - 3600,
+    entry: 3644.58,
+    status: "stopped",
+    stopHitAt: now - 3000,
+    stoppedLater: false,
+  });
+  const signals = [current, oldFinished];
+  assert.equal(signalFocus(signals, now)?.id, "current");
+  assert.equal(entryOnChart(current), true);
+  assert.equal(entryOnChart(oldFinished), false);
+  assert.equal(stopOnChart(oldFinished, now), false);
+  assert.equal(targetOnChart(oldFinished, 0, now), false);
+
+  const justStopped = trade({
+    id: "just-stopped",
+    time: now - 600,
+    entry: 3644.58,
+    status: "stopped",
+    stopHitAt: now - 60,
+  });
+  assert.equal(signalFocus([justStopped, oldFinished], now)?.id, "just-stopped");
+  assert.equal(entryOnChart(justStopped), false);
+  assert.equal(stopOnChart(justStopped, now), true);
+  assert.equal(signalFocus([justStopped], now + 6 * 60), null);
+
+  const oneHit = trade({
+    id: "partial",
+    time: now - 600,
+    tpHit: 1,
+    targetHitAt: [now - 6 * 60],
+    status: "target",
+  });
+  assert.equal(signalFocus([oneHit], now)?.id, "partial");
+  assert.equal(entryOnChart(oneHit), true);
+  assert.equal(targetOnChart(oneHit, 0, now), false);
+  assert.equal(targetOnChart(oneHit, 1, now), true);
+  const fresh = trade({ ...oneHit, targetHitAt: [now - 60] });
+  assert.equal(targetOnChart(fresh, 0, now), true);
 });

@@ -159,10 +159,12 @@ function placeTargets(
 }
 
 function settle(signal: Signal, candles: Candle[]) {
+  const targetHitAt: number[] = [];
   let tpHit = 0;
   let status: SignalStatus = "active";
   let stoppedLater = false;
   let exitTime: number | undefined;
+  let stopHitAt: number | undefined;
   for (const candle of candles) {
     if (candle.time <= signal.time) continue;
     const stopHit = signal.direction === "buy" ? candle.low <= signal.stop : candle.high >= signal.stop;
@@ -173,11 +175,14 @@ function settle(signal: Signal, candles: Candle[]) {
       if (!hit) break;
       if (stopHit) {
         signal.tpHit = tpHit;
+        signal.targetHitAt = targetHitAt;
         signal.status = "unclear";
         signal.exitTime = candle.time;
+        signal.stopHitAt = candle.time;
         signal.stoppedLater = false;
         return;
       }
+      targetHitAt.push(candle.time);
       tpHit += 1;
       advanced = true;
     }
@@ -185,6 +190,7 @@ function settle(signal: Signal, candles: Candle[]) {
       status = tpHit > 0 ? "target" : "stopped";
       stoppedLater = tpHit > 0;
       exitTime = candle.time;
+      stopHitAt = candle.time;
       break;
     }
     if (advanced) {
@@ -194,9 +200,65 @@ function settle(signal: Signal, candles: Candle[]) {
     }
   }
   signal.tpHit = tpHit;
+  signal.targetHitAt = targetHitAt;
   signal.status = status;
   signal.stoppedLater = stoppedLater;
   signal.exitTime = exitTime;
+  signal.stopHitAt = stopHitAt;
+}
+
+/** How long a fresh ✅ or ✕ stays on the chart and in the full target box. */
+export const HIT_LINGER_SEC = 5 * 60;
+
+export function targetStillMarked(signal: Signal, index: number, nowSec: number) {
+  if (index >= signal.tpHit) return false;
+  const hitAt = signal.targetHitAt[index];
+  return hitAt !== undefined && nowSec - hitAt < HIT_LINGER_SEC;
+}
+
+/** A reached target leaves the chart once the check has been up for about five minutes. */
+export function targetOnChart(signal: Signal, index: number, nowSec: number) {
+  if (index < 0 || index >= signal.targets.length) return false;
+  if (index < signal.tpHit) return targetStillMarked(signal, index, nowSec);
+  if (signal.stopHitAt !== undefined || tradeFinished(signal)) return false;
+  return true;
+}
+
+export function tradeFinished(signal: Signal) {
+  if (signal.stopHitAt !== undefined) return true;
+  return signal.targets.length > 0 && signal.tpHit >= signal.targets.length;
+}
+
+function finishedAt(signal: Signal): number | undefined {
+  if (signal.stopHitAt !== undefined) return signal.stopHitAt;
+  if (signal.targets.length > 0 && signal.tpHit >= signal.targets.length) {
+    return signal.targetHitAt[signal.tpHit - 1] ?? signal.exitTime;
+  }
+  return undefined;
+}
+
+/**
+ * The newest signal only. A finished one stays for the short check or X,
+ * then it is gone. Older signals never come back.
+ */
+export function signalFocus(signals: Signal[], nowSec: number): Signal | null {
+  const latest = signals[0];
+  if (!latest) return null;
+  if (!tradeFinished(latest)) return latest;
+  const ended = finishedAt(latest);
+  if (ended !== undefined && nowSec - ended < HIT_LINGER_SEC) return latest;
+  return null;
+}
+
+/** A finished trade does not keep an entry label on the chart. */
+export function entryOnChart(signal: Signal) {
+  return !tradeFinished(signal);
+}
+
+export function stopOnChart(signal: Signal, nowSec: number) {
+  const stopped = signal.status === "stopped" || signal.stoppedLater;
+  if (!stopped) return !tradeFinished(signal);
+  return signal.stopHitAt !== undefined && nowSec - signal.stopHitAt < HIT_LINGER_SEC;
 }
 
 function orbOf(candles: Candle[], start: number) {
@@ -212,7 +274,7 @@ function orbOf(candles: Candle[], start: number) {
 }
 
 function makeSignal(
-  partial: Omit<Signal, "tpHit" | "status" | "stoppedLater" | "exitTime">,
+  partial: Omit<Signal, "tpHit" | "targetHitAt" | "status" | "stoppedLater" | "exitTime" | "stopHitAt">,
   candles: Candle[],
 ): Signal | null {
   const risk = Math.abs(partial.entry - partial.stop);
@@ -225,7 +287,7 @@ function makeSignal(
     const ranStop = partial.direction === "buy" ? entryCandle.low < partial.stop : entryCandle.high > partial.stop;
     if (ranStop) return null;
   }
-  const signal: Signal = { ...partial, tpHit: 0, status: "active", stoppedLater: false };
+  const signal: Signal = { ...partial, tpHit: 0, targetHitAt: [], status: "active", stoppedLater: false };
   settle(signal, candles);
   return signal;
 }

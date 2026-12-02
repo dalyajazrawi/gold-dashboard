@@ -147,9 +147,13 @@ export type Signal = {
   stop: number;
   targets: SignalTarget[];
   tpHit: number;
+  /** Candle time of each reached target, in order. Length matches tpHit. */
+  targetHitAt: number[];
   status: SignalStatus;
   trend: Trend;
   exitTime?: number;
+  /** Candle time of a stop, including a later stop after a target. */
+  stopHitAt?: number;
   stoppedLater: boolean;
   retest?: "demand" | "supply" | "fvg";
 };

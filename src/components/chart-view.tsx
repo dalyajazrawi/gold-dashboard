@@ -21,6 +21,8 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { formatMichigan } from "@/lib/format";
 import { useI18n, levelShort } from "@/lib/i18n";
+import { entryOnChart, signalFocus, stopOnChart, targetOnChart, targetStillMarked } from "@/lib/market/signals";
+import { useNow } from "@/lib/use-now";
 import type { Layers } from "@/lib/layers";
 import type { Analysis, Candle } from "@/lib/market/types";
 import { tradingDayId } from "@/lib/market/time";
@@ -41,7 +43,7 @@ function nearPrice(price: number, high: number, low: number) {
   return top >= price - limit && bottom <= price + limit;
 }
 
-function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
+function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", nowSec: number, labels: {
   breakout: string;
   breakdown: string;
   rangeBox: string;
@@ -179,38 +181,39 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
   }
   const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2 }[] = [];
   if (layers.signals) {
-    for (const signal of analysis.signals.slice(0, 6)) {
-      markers.push({
-        time: signal.time as UTCTimestamp,
-        position: signal.direction === "buy" ? "belowBar" : "aboveBar",
-        color: signal.direction === "buy" ? UP : DOWN,
-        shape: signal.direction === "buy" ? "arrowUp" : "arrowDown",
-        text: signal.direction === "buy" ? labels.buy : labels.sell,
-      });
-    }
-    const active = analysis.signals.find((signal) => signal.status === "active") ?? analysis.signals[0];
-    const hit = analysis.signals.find((signal) => signal.tpHit > 0);
-    const stopped = analysis.signals.find((signal) => signal.status === "stopped" || signal.stoppedLater);
-    const lined = [active, hit, stopped].filter((signal, index, all): signal is NonNullable<typeof signal> => Boolean(signal) && all.indexOf(signal) === index);
-    if (price !== null) {
-      const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2) => {
-        if (!nearPrice(price, value, value)) return;
-        lines.push({ price: value, color, title, style, width });
-      };
-      for (const signal of lined) {
-        const stopped = signal.status === "stopped" || signal.stoppedLater;
+    const signal = signalFocus(analysis.signals, nowSec);
+    if (signal) {
+      if (entryOnChart(signal)) {
+        markers.push({
+          time: signal.time as UTCTimestamp,
+          position: signal.direction === "buy" ? "belowBar" : "aboveBar",
+          color: signal.direction === "buy" ? UP : DOWN,
+          shape: signal.direction === "buy" ? "arrowUp" : "arrowDown",
+          text: signal.direction === "buy" ? labels.buy : labels.sell,
+        });
+      }
+      if (price !== null) {
+        const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2) => {
+          if (!nearPrice(price, value, value)) return;
+          lines.push({ price: value, color, title, style, width });
+        };
         const side = signal.direction === "buy" ? labels.buy : labels.sell;
-        addLine(signal.entry, `${labels.entry} ${side}`, "#e0b15a", LineStyle.Solid, 2);
-        addLine(signal.stop, `${labels.stop}${stopped ? " ✕" : ""}`, "#ff8b7a", LineStyle.Dashed, 1);
-        signal.targets.forEach((target, index) =>
+        if (entryOnChart(signal)) addLine(signal.entry, `${labels.entry} ${side}`, "#e0b15a", LineStyle.Solid, 2);
+        if (stopOnChart(signal, nowSec)) {
+          const stopped = signal.status === "stopped" || signal.stoppedLater;
+          addLine(signal.stop, `${labels.stop}${stopped ? " ✕" : ""}`, "#ff8b7a", LineStyle.Dashed, 1);
+        }
+        signal.targets.forEach((target, index) => {
+          if (!targetOnChart(signal, index, nowSec)) return;
+          const marked = targetStillMarked(signal, index, nowSec);
           addLine(
             target.price,
-            `${labels.tp}${index + 1}${signal.tpHit > index ? " ✅" : ""} 1:${target.rr.toFixed(1)}`,
+            `${labels.tp}${index + 1}${marked ? " ✅" : ""} 1:${target.rr.toFixed(1)}`,
             target.source === "r" ? "#8ea0b8" : "#3dbe86",
             LineStyle.Dotted,
             1,
-          ),
-        );
+          );
+        });
       }
     }
   }
@@ -254,6 +257,7 @@ export const ChartView = forwardRef<
   { candles: Candle[]; analysis: Analysis; layers: Layers; timeframe: string }
 >(function ChartView({ candles, analysis, layers, timeframe }, ref) {
     const { lang, t } = useI18n();
+    const nowSec = Math.floor(useNow(15_000) / 1000);
     const host = useRef<HTMLDivElement>(null);
     const chartRef = useRef<IChartApi | null>(null);
     const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -400,7 +404,7 @@ export const ChartView = forwardRef<
     }, [candles, timeframe]);
 
     useEffect(() => {
-      const drawn = scene(analysis, layers, lang, {
+      const drawn = scene(analysis, layers, lang, nowSec, {
         breakout: t.breakout,
         breakdown: t.breakdown,
         rangeBox: t.rangeBox,
@@ -448,7 +452,7 @@ export const ChartView = forwardRef<
         candles.map((candle) => ({ time: candle.time })),
         fontRef.current,
       );
-    }, [analysis, layers, lang, t, candles]);
+    }, [analysis, layers, lang, t, candles, nowSec]);
 
     return <div ref={host} dir="ltr" className="h-full w-full" />;
   }
