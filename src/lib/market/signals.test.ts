@@ -374,6 +374,58 @@ test("a counter-trend sell is allowed from a strong premium level", () => {
   assert.ok((sell?.stop ?? 0) > 113);
 });
 
+test("a forming-candle hit stays on the targets from the first time the signal was seen", () => {
+  const opened = trade({
+    id: "sell-16",
+    time: 1_000,
+    direction: "sell",
+    entry: 3662.01,
+    stop: 3667.76,
+    targets: [
+      { price: 3659.83, rr: 0.4, source: "liquidity" },
+      { price: 3656.86, rr: 0.9, source: "liquidity" },
+      { price: 3646.45, rr: 2.7, source: "liquidity" },
+    ],
+  });
+  const recomputed = trade({
+    id: "sell-16",
+    time: 1_000,
+    direction: "sell",
+    entry: 3662.01,
+    stop: 3667.76,
+    targets: [
+      { price: 3659.82, rr: 0.4, source: "liquidity" },
+      { price: 3646.45, rr: 2.7, source: "liquidity" },
+      { price: 3642.33, rr: 3.4, source: "liquidity" },
+    ],
+  });
+  const live = [
+    candle(1_000, 3662, 3662.9, 3661.3, 3662),
+    candle(1_300, 3662, 3662, 3659.45, 3660.6, false),
+  ];
+  const locked = stabilizeSignals([opened], [recomputed], live);
+  assert.deepEqual(
+    locked[0]?.targets.map((target) => target.price),
+    [3659.83, 3656.86, 3646.45],
+  );
+  assert.equal(locked[0]?.tpHit, 1);
+  assert.equal(locked[0]?.status, "target");
+
+  const kept = stabilizeSignals(locked, [recomputed], [live[0]]);
+  assert.equal(kept[0]?.tpHit, 1);
+  assert.deepEqual(
+    kept[0]?.targets.map((target) => target.price),
+    [3659.83, 3656.86, 3646.45],
+  );
+
+  const throughTwo = stabilizeSignals(kept, [recomputed], [
+    ...live,
+    candle(1_600, 3660.6, 3661.4, 3656.5, 3657.2, false),
+  ]);
+  assert.equal(throughTwo[0]?.tpHit, 2);
+  assert.equal(throughTwo[0]?.targets[1]?.price, 3656.86);
+});
+
 test("a shifted window and a live wick keep the same open signal", () => {
   const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
   const session = [

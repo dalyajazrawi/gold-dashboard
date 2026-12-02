@@ -176,7 +176,7 @@ function Desk() {
   const analysis = useMemo(() => {
     if (!bundle || !bundle.chart.length || now <= 0) return null;
     const computed = analyze(bundle, Math.floor(now / 1000));
-    const signals = stabilizeSignals(rememberedSignals.current, computed.signals);
+    const signals = stabilizeSignals(rememberedSignals.current, computed.signals, bundle.fine);
     rememberedSignals.current = signals;
     return { ...computed, signals };
   }, [bundle, now, memoryReady]);

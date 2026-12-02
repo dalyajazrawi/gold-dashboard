@@ -169,13 +169,15 @@ function settle(signal: Signal, candles: Candle[]) {
   let exitTime: number | undefined;
   let stopHitAt: number | undefined;
   for (const candle of candles) {
-    if (!candle.closed || candle.time <= signal.time) continue;
-    const stopHit = signal.direction === "buy" ? candle.low <= signal.stop : candle.high >= signal.stop;
+    if (candle.time <= signal.time) continue;
+    const piercedStop = signal.direction === "buy" ? candle.low <= signal.stop : candle.high >= signal.stop;
+    const stopHit = candle.closed && piercedStop;
     let advanced = false;
     while (tpHit < signal.targets.length) {
       const target = signal.targets[tpHit];
       const hit = signal.direction === "buy" ? candle.high >= target.price : candle.low <= target.price;
       if (!hit) break;
+      if (!candle.closed && piercedStop) break;
       if (stopHit) {
         signal.tpHit = tpHit;
         signal.targetHitAt = targetHitAt;
@@ -232,30 +234,66 @@ function samePlan(left: Signal, right: Signal) {
   return true;
 }
 
+function freezePlan(prior: Signal, signal: Signal): Signal {
+  if (prior.extended && !signal.extended && signal.extensionExit !== "trail" && signal.stopHitAt === undefined) return prior;
+  if (!samePlan(prior, signal)) return prior;
+  const extra = signal.targets.slice(prior.targets.length);
+  return {
+    ...signal,
+    entry: prior.entry,
+    targets: extra.length ? [...prior.targets, ...extra] : prior.targets,
+    stop: signal.stop,
+  };
+}
+
+/** Re-read hits on the frozen prices. A hit or a stop is never forgotten. */
+function replayProgress(frozen: Signal, candles?: Candle[]): Signal {
+  if (!candles?.length) return frozen;
+  const replay: Signal = {
+    ...frozen,
+    tpHit: 0,
+    targetHitAt: [],
+    status: "active",
+    stoppedLater: false,
+    stopHitAt: undefined,
+    exitTime: undefined,
+    extensionExit: undefined,
+  };
+  settle(replay, candles);
+  replay.extended = frozen.extended;
+  if (!replay.extensionExit) replay.extensionExit = frozen.extensionExit;
+  if (replay.stopHitAt === undefined && frozen.stopHitAt !== undefined) {
+    replay.stopHitAt = frozen.stopHitAt;
+    replay.status = frozen.status;
+    replay.stoppedLater = frozen.stoppedLater;
+    replay.exitTime = frozen.exitTime;
+    replay.extensionExit = frozen.extensionExit;
+  }
+  if (replay.status !== "unclear" && replay.stopHitAt === undefined && frozen.tpHit > replay.tpHit) {
+    replay.tpHit = frozen.tpHit;
+    replay.targetHitAt = frozen.targetHitAt;
+    replay.status = frozen.tpHit > 0 ? "target" : frozen.status;
+    replay.exitTime = frozen.exitTime;
+  }
+  return replay;
+}
+
 /**
- * Keep a signal after it has been emitted. A later compute may drop it when the
- * candle window shifts, or may redraw its targets. The original plan stays.
- * Progress (a target or the stop) is taken only when the new copy has the same plan.
+ * Keep a signal after it has been emitted. Targets stay at the prices from the
+ * first time that signal was seen. Later refreshes can add a hit, including on
+ * the forming candle, and cannot take one away.
  */
-export function stabilizeSignals(previous: Signal[], computed: Signal[]): Signal[] {
+export function stabilizeSignals(previous: Signal[], computed: Signal[], candles?: Candle[]): Signal[] {
   const priorById = new Map(previous.map((signal) => [signal.id, signal]));
   const merged: Signal[] = [];
   const seen = new Set<string>();
   for (const signal of computed) {
     const prior = priorById.get(signal.id);
-    if (!prior) {
-      merged.push(signal);
-    } else if (prior.extended && !signal.extended && signal.extensionExit !== "trail" && signal.stopHitAt === undefined) {
-      merged.push(prior);
-    } else if (samePlan(prior, signal)) {
-      merged.push(signal);
-    } else {
-      merged.push(prior);
-    }
+    merged.push(replayProgress(prior ? freezePlan(prior, signal) : signal, candles));
     seen.add(signal.id);
   }
   for (const prior of previous) {
-    if (!seen.has(prior.id)) merged.push(prior);
+    if (!seen.has(prior.id)) merged.push(replayProgress(prior, candles));
   }
   return merged.sort((a, b) => b.time - a.time);
 }

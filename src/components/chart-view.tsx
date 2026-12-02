@@ -22,6 +22,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { formatMichigan } from "@/lib/format";
 import { useI18n, levelShort } from "@/lib/i18n";
 import { chartSignal } from "@/lib/market/signals";
+import { preferTargetLabels } from "@/lib/market/target-labels";
 import type { Layers } from "@/lib/layers";
 import type { Analysis, Candle } from "@/lib/market/types";
 import { tradingDayId } from "@/lib/market/time";
@@ -182,7 +183,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       });
     }
   }
-  const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2 }[] = [];
+  const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2; role: "target" | "other" }[] = [];
   const glow: GlowLabel[] = [];
   if (layers.signals) {
     const signal = chartSignal(analysis.signals);
@@ -196,8 +197,8 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
         shape: buy ? "arrowUp" : "arrowDown",
         text: side,
       });
-      const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2) => {
-        lines.push({ price: value, color, title, style, width });
+      const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2, role: "target" | "other" = "other") => {
+        lines.push({ price: value, color, title, style, width, role });
       };
       addLine(signal.entry, "", "#e0b15a", LineStyle.Solid, 2);
       glow.push({ price: signal.entry, lead: labels.entry, word: side, color: buy ? BUY : SELL });
@@ -209,7 +210,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
           index === 3
             ? `${lang === "ar" ? "TP4 سيولة" : "TP4 liquidity"}${kind ? ` · ${kind}` : ""}${marked ? " ✅" : ""}`
             : `${labels.tp}${index + 1}${marked ? " ✅" : ""} 1:${target.rr.toFixed(1)}`;
-        addLine(target.price, title, target.source === "r" ? "#8ea0b8" : "#3dbe86", LineStyle.Dotted, 1);
+        addLine(target.price, title, target.source === "r" ? "#8ea0b8" : "#3dbe86", LineStyle.Dotted, 1, "target");
       });
     }
   }
@@ -224,6 +225,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
         title: nearest ? `${title} · ${labels.targetTag}` : title,
         style: nearest ? LineStyle.Solid : LineStyle.Dashed,
         width: nearest ? 2 : 1,
+        role: "other",
       });
     }
   }
@@ -234,6 +236,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       title: analysis.invalidation.side === "below" ? (lang === "ar" ? "يفشل تحت" : "Fails below") : lang === "ar" ? "يفشل فوق" : "Fails above",
       style: LineStyle.Dashed,
       width: 2,
+      role: "other",
     });
   }
   if (layers.premium && analysis.range) {
@@ -243,9 +246,27 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       title: lang === "ar" ? "تعادل" : "EQ",
       style: LineStyle.Dotted,
       width: 1,
+      role: "other",
     });
   }
-  return { shades, bands, markers, lines, glow, vwap: layers.vwap ? analysis.vwap : [] };
+  const ordered = preferTargetLabels(lines);
+  return {
+    shades,
+    bands,
+    markers,
+    lines: ordered.map((line) => {
+      const source = lines.find((item) => item.role === line.role && item.price === line.price) ?? lines.find((item) => item.price === line.price);
+      return {
+        price: line.price,
+        title: line.title,
+        color: source?.color ?? "#3dbe86",
+        style: source?.style ?? LineStyle.Dotted,
+        width: source?.width ?? 1,
+      };
+    }),
+    glow,
+    vwap: layers.vwap ? analysis.vwap : [],
+  };
 }
 
 export const ChartView = forwardRef<
