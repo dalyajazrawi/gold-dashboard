@@ -1,7 +1,8 @@
 import type { Candle, DayStats, PrevDay, Timeframe } from "./types";
-import { startOfUtcDay, utcDay } from "./time";
+import { tradingDayId, tradingDayStart } from "./time";
 
-const OPEN_TOLERANCE = 10 * 60;
+/** The 17:00 New York break means the first print can be up to an hour after the roll. */
+const OPEN_TOLERANCE = 90 * 60;
 
 export function validCandle(c: Candle): boolean {
   return [c.open, c.high, c.low, c.close, c.time].every((n) => Number.isFinite(n)) && c.high >= c.low;
@@ -33,12 +34,12 @@ export function pivotFor(tf: Timeframe): number {
 }
 
 export function dayStats(candles: Candle[], nowSec: number): DayStats {
-  const date = utcDay(nowSec);
-  const rows = candles.filter((c) => utcDay(c.time) === date);
+  const date = tradingDayId(nowSec);
+  const rows = candles.filter((c) => tradingDayId(c.time) === date);
   if (!rows.length) {
     return { date, open: null, high: null, low: null, last: null, change: null, changePct: null };
   }
-  const dayStart = startOfUtcDay(rows[0].time);
+  const dayStart = tradingDayStart(rows[0].time);
   const openIsReal = rows[0].time - dayStart <= OPEN_TOLERANCE;
   const open = openIsReal ? rows[0].open : null;
   const high = openIsReal ? Math.max(...rows.map((c) => c.high)) : null;
@@ -58,12 +59,12 @@ export function dayStats(candles: Candle[], nowSec: number): DayStats {
 }
 
 export function previousDay(candles: Candle[], today: string): PrevDay | null {
-  const dates = [...new Set(candles.map((c) => utcDay(c.time)))].filter((d) => d < today).sort();
+  const dates = [...new Set(candles.map((c) => tradingDayId(c.time)))].filter((d) => d < today).sort();
   const date = dates[dates.length - 1];
   if (!date) return null;
-  const rows = candles.filter((c) => utcDay(c.time) === date);
+  const rows = candles.filter((c) => tradingDayId(c.time) === date);
   if (!rows.length) return null;
-  const dayStart = startOfUtcDay(rows[0].time);
+  const dayStart = tradingDayStart(rows[0].time);
   const coversStart = rows[0].time - dayStart <= OPEN_TOLERANCE;
   const coversEnd = rows[rows.length - 1].time >= dayStart + 23 * 60 * 60;
   if (!coversStart || !coversEnd) return null;
@@ -89,10 +90,10 @@ export function resampleUtcDays(candles: Candle[]): Candle[] {
   const groups = new Map<string, Candle>();
   for (const c of candles) {
     if (!validCandle(c)) continue;
-    const key = utcDay(c.time);
+    const key = tradingDayId(c.time);
     const existing = groups.get(key);
     if (!existing) {
-      groups.set(key, { ...c, time: startOfUtcDay(c.time), closed: true });
+      groups.set(key, { ...c, time: tradingDayStart(c.time), closed: true });
       continue;
     }
     existing.high = Math.max(existing.high, c.high);

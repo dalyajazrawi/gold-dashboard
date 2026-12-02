@@ -13,7 +13,7 @@ import type {
   Trend,
   VwapPoint,
 } from "./types";
-import { utcDay } from "./time";
+import { tradingDayId } from "./time";
 
 export type Cluster = {
   kind: "high" | "low";
@@ -97,10 +97,10 @@ export function buildLevels(input: {
     );
   }
 
-  const today = utcDay(input.nowSec);
+  const today = tradingDayId(input.nowSec);
   for (const window of input.sessions) {
     if (window.end > input.nowSec) continue;
-    if (utcDay(window.start) !== today && utcDay(window.start) !== input.prev?.date) continue;
+    if (tradingDayId(window.start) !== today && tradingDayId(window.start) !== input.prev?.date) continue;
     const rows = input.fine.filter((c) => c.time >= window.start && c.time < window.end);
     if (rows.length < 2) continue;
     if (rows[0].time - window.start > 10 * 60) continue;
@@ -259,7 +259,7 @@ export function sessionVwap(candles: Candle[]): { points: VwapPoint[]; mode: "vo
   let pv = 0;
   let volume = 0;
   for (const candle of candles) {
-    const nextDay = utcDay(candle.time);
+    const nextDay = tradingDayId(candle.time);
     if (nextDay !== day) {
       day = nextDay;
       pv = 0;

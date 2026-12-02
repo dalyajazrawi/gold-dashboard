@@ -184,9 +184,9 @@ export type PrevDay = {
 };
 
 export type MarketBundle = {
-  symbol: "XAU-USDT-SWAP";
-  displaySymbol: "XAUUSDT";
-  venue: "OKX";
+  symbol: string;
+  displaySymbol: string;
+  venue: string;
   timeframe: Timeframe;
   fetchedAt: number;
   chart: Candle[];

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { analyze } from "./analyze";
+import { tradingDayId, tradingDayStart } from "./time";
 import { atr } from "./candles";
 import { buildGaps, rawGaps } from "./gaps";
 import { markHits, sessionVwap } from "./liquidity";
@@ -25,6 +26,15 @@ test("converts New York and London civil time across daylight saving", () => {
   assert.equal(zonedToUtc(2026, 7, 15, 9, 30, "America/New_York"), Date.parse("2026-07-15T13:30:00Z") / 1000);
   assert.equal(zonedToUtc(2026, 12, 2, 8, 0, "Europe/London"), Date.parse("2026-12-02T08:00:00Z") / 1000);
   assert.equal(zonedToUtc(2026, 7, 15, 8, 0, "Europe/London"), Date.parse("2026-07-15T07:00:00Z") / 1000);
+});
+
+test("the gold day rolls at 17:00 New York and is labeled like TradingView", () => {
+  const winterMorning = Date.parse("2026-12-02T14:30:00Z") / 1000;
+  assert.equal(tradingDayStart(winterMorning), Date.parse("2026-12-01T22:00:00Z") / 1000);
+  assert.equal(tradingDayId(winterMorning), "2026-12-02");
+  const summerEvening = Date.parse("2026-07-15T21:30:00Z") / 1000;
+  assert.equal(tradingDayStart(summerEvening), Date.parse("2026-07-15T21:00:00Z") / 1000);
+  assert.equal(tradingDayId(summerEvening), "2026-07-16");
 });
 
 test("finds a bullish fair value gap and its midpoint", () => {

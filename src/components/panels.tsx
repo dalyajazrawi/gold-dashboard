@@ -79,7 +79,7 @@ export function TodayPanel({ analysis }: { analysis: Analysis }) {
       </div>
       <p className="mt-2 text-sm">
         <span className="text-muted-foreground">{t.asset}: </span>
-        <span className="font-semibold">XAUUSDT</span>
+        <span className="font-semibold">XAUUSD</span>
         <span className="text-muted-foreground"> · {t.contract}</span>
       </p>
       <p className="mt-1 text-xs text-muted-foreground">{analysis.day.open === null ? t.noDay : t.developing}</p>

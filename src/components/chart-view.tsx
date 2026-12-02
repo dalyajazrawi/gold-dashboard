@@ -23,7 +23,7 @@ import { formatMichigan } from "@/lib/format";
 import { useI18n, levelShort } from "@/lib/i18n";
 import type { Layers } from "@/lib/layers";
 import type { Analysis, Candle } from "@/lib/market/types";
-import { utcDay } from "@/lib/market/time";
+import { tradingDayId } from "@/lib/market/time";
 import { ChartOverlay, type Band, type Shade } from "./chart-overlay";
 
 export type ChartHandle = {
@@ -418,7 +418,7 @@ export const ChartView = forwardRef<
       );
       vwapRef.current?.setData(
         drawn.vwap
-          .filter((point) => utcDay(point.time) === analysis.day.date)
+          .filter((point) => tradingDayId(point.time) === analysis.day.date)
           .map((point) => ({ time: point.time as UTCTimestamp, value: point.value })),
       );
       const series = seriesRef.current;

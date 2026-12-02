@@ -9,6 +9,33 @@ export function startOfUtcDay(timeSec: number): number {
   return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000);
 }
 
+const NEW_YORK = "America/New_York";
+const DAY_ROLL_HOUR = 17;
+
+/**
+ * XAUUSD on TradingView rolls at 17:00 New York. The session that opens then
+ * is labeled as the next New York calendar date, which is the date on the daily candle.
+ */
+export function tradingDayStart(timeSec: number): number {
+  const parts = wallParts(new Date(timeSec * 1000), NEW_YORK);
+  let year = parts.year;
+  let month = parts.month;
+  let day = parts.day;
+  if (parts.hour < DAY_ROLL_HOUR) {
+    const previous = new Date(Date.UTC(year, month - 1, day) - 86_400_000);
+    year = previous.getUTCFullYear();
+    month = previous.getUTCMonth() + 1;
+    day = previous.getUTCDate();
+  }
+  return zonedToUtc(year, month, day, DAY_ROLL_HOUR, 0, NEW_YORK);
+}
+
+export function tradingDayId(timeSec: number): string {
+  const labelAt = tradingDayStart(timeSec) + 86_400 - 1;
+  const parts = wallParts(new Date(labelAt * 1000), NEW_YORK);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
 function wallParts(date: Date, timeZone: string) {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone,

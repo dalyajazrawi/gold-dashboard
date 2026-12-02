@@ -1,15 +1,15 @@
 import { dedupeCandles } from "./market/candles";
 import type { Candle, MarketBundle, Timeframe } from "./market/types";
 
-const INST = "XAU-USDT-SWAP";
-const OKX = "https://www.okx.com/api/v5/market/candles";
 const CALENDAR = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
+const TV_SOCKET = "wss://data.tradingview.com/socket.io/websocket";
+const SYMBOL = "OANDA:XAUUSD";
 
-const WANT: Record<string, number> = {
-  "5m": 900,
-  "15m": 500,
-  "1H": 360,
-  "4H": 220,
+const SERIES: Record<Timeframe, { resolution: string; bars: number; seconds: number }> = {
+  "5m": { resolution: "5", bars: 800, seconds: 300 },
+  "15m": { resolution: "15", bars: 400, seconds: 900 },
+  "1H": { resolution: "60", bars: 300, seconds: 3600 },
+  "4H": { resolution: "240", bars: 200, seconds: 14400 },
 };
 
 type Slot = { at: number; candles: Candle[] };
@@ -34,69 +34,116 @@ export class FeedError extends Error {
   }
 }
 
-function parseRow(row: string[]): Candle | null {
-  const time = Math.floor(Number(row[0]) / 1000);
-  const open = Number(row[1]);
-  const high = Number(row[2]);
-  const low = Number(row[3]);
-  const close = Number(row[4]);
-  const contracts = Number(row[5]);
-  const base = Number(row[6]);
-  if (![time, open, high, low, close].every(Number.isFinite) || high < low) return null;
-  const volume = Number.isFinite(base) && base > 0 ? base : Number.isFinite(contracts) ? contracts : 0;
-  return { time, open, high, low, close, volume, closed: row[8] !== "0" };
+function pack(value: unknown) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return `~m~${text.length}~m~${text}`;
 }
 
-async function fetchPage(bar: string, after?: string): Promise<string[][]> {
-  const url = new URL(OKX);
-  url.searchParams.set("instId", INST);
-  url.searchParams.set("bar", bar);
-  url.searchParams.set("limit", "300");
-  if (after) url.searchParams.set("after", after);
-  const response = await fetch(url, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
-    headers: { accept: "application/json", "user-agent": "sikka-desk" },
-  });
-  if (!response.ok) throw new FeedError(`OKX HTTP ${response.status}`);
-  const body = (await response.json()) as { code?: string; msg?: string; data?: string[][] };
-  if (body.code !== "0" || !Array.isArray(body.data)) throw new FeedError(body.msg || "OKX rejected the candle request");
-  return body.data;
-}
-
-async function fetchBars(bar: string, want: number): Promise<Candle[]> {
-  const hit = slots.get(bar);
-  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= Math.min(want, 80)) return hit.candles;
-  const rows: Candle[] = [];
-  let after: string | undefined;
-  for (let page = 0; page < 6 && rows.length < want; page += 1) {
-    const data = await fetchPage(bar, after);
-    if (!data.length) break;
-    for (const row of data) {
-      const candle = parseRow(row);
-      if (candle) rows.push(candle);
-    }
-    const oldest = data[data.length - 1]?.[0];
-    if (!oldest || oldest === after || data.length < 300) break;
-    after = oldest;
+function unpack(raw: string) {
+  const packets: string[] = [];
+  let index = 0;
+  while (index < raw.length) {
+    if (!raw.startsWith("~m~", index)) break;
+    index += 3;
+    const mark = raw.indexOf("~m~", index);
+    if (mark < 0) break;
+    const length = Number(raw.slice(index, mark));
+    index = mark + 3;
+    packets.push(raw.slice(index, index + length));
+    index += length;
   }
-  const candles = dedupeCandles(rows);
-  if (candles.length < 40) throw new FeedError("OKX returned too few gold candles");
-  slots.set(bar, { at: Date.now(), candles });
-  return candles;
+  return packets;
+}
+
+type SocketCtor = new (url: string, options?: { headers?: Record<string, string> }) => WebSocket;
+
+function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
+  const spec = SERIES[timeframe];
+  const hit = slots.get(timeframe);
+  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= 40) return Promise.resolve(hit.candles);
+  const Socket = WebSocket as unknown as SocketCtor;
+  return new Promise((resolve, reject) => {
+    const socket = new Socket(TV_SOCKET, { headers: { Origin: "https://www.tradingview.com" } });
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new FeedError("TradingView candle request timed out"));
+    }, 15_000);
+    let rows: number[][] | null = null;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.close();
+      if (!rows?.length) {
+        reject(new FeedError("TradingView returned no XAUUSD candles"));
+        return;
+      }
+      const now = Date.now() / 1000;
+      const candles = dedupeCandles(
+        rows.map((row) => ({
+          time: Math.floor(row[0]),
+          open: row[1],
+          high: row[2],
+          low: row[3],
+          close: row[4],
+          volume: Number.isFinite(row[5]) ? row[5] : 0,
+          closed: row[0] + spec.seconds <= now,
+        })),
+      );
+      if (candles.length < 40) {
+        reject(new FeedError("TradingView returned too few XAUUSD candles"));
+        return;
+      }
+      slots.set(timeframe, { at: Date.now(), candles });
+      resolve(candles);
+    };
+    socket.addEventListener("open", () => {
+      const send = (method: string, params: unknown[]) => socket.send(pack({ m: method, p: params }));
+      send("set_auth_token", ["unauthorized_user_token"]);
+      send("chart_create_session", ["cs1", ""]);
+      send("resolve_symbol", ["cs1", "sym1", `={"symbol":"${SYMBOL}","adjustment":"splits","session":"regular"}`]);
+      send("create_series", ["cs1", "s1", "s1", "sym1", spec.resolution, spec.bars, ""]);
+    });
+    socket.addEventListener("message", (event) => {
+      const raw = typeof event.data === "string" ? event.data : "";
+      for (const packet of unpack(raw)) {
+        if (packet.startsWith("~h~")) {
+          socket.send(pack(packet));
+          continue;
+        }
+        if (!packet.startsWith("{")) continue;
+        let message: { m?: string; p?: unknown[] };
+        try {
+          message = JSON.parse(packet) as { m?: string; p?: unknown[] };
+        } catch {
+          continue;
+        }
+        const payload = message.p?.[1];
+        if (payload && typeof payload === "object" && "s1" in payload) {
+          const series = (payload as { s1?: { s?: { v: number[] }[] } }).s1?.s;
+          if (Array.isArray(series) && series.length) rows = series.map((item) => item.v);
+        }
+        if (message.m === "series_completed" && rows) finish();
+      }
+    });
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      reject(new FeedError("TradingView candle connection failed"));
+    });
+  });
 }
 
 export async function loadMarket(timeframe: Timeframe): Promise<MarketBundle> {
-  const chartBar = timeframe;
   const [chart, fine, h4] = await Promise.all([
-    fetchBars(chartBar, WANT[chartBar] ?? 500),
-    chartBar === "5m" ? Promise.resolve(null) : fetchBars("5m", WANT["5m"]),
-    chartBar === "4H" ? Promise.resolve(null) : fetchBars("4H", WANT["4H"]),
+    loadSeries(timeframe),
+    timeframe === "5m" ? Promise.resolve(null) : loadSeries("5m"),
+    timeframe === "4H" ? Promise.resolve(null) : loadSeries("4H"),
   ]);
   return {
-    symbol: "XAU-USDT-SWAP",
-    displaySymbol: "XAUUSDT",
-    venue: "OKX",
+    symbol: SYMBOL,
+    displaySymbol: "XAUUSD",
+    venue: "OANDA",
     timeframe,
     fetchedAt: Date.now(),
     chart,

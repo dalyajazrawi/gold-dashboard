@@ -299,7 +299,7 @@ function Desk() {
               <div className="min-w-0 rounded-3xl border border-border bg-[#0b0e14]">
                 <div className="flex flex-col gap-2 border-b border-[#243044] px-3 py-2 lg:flex-row lg:items-center lg:justify-between">
                   <div className="flex items-center gap-2 text-sm">
-                    <span className="font-semibold">XAUUSDT</span>
+                    <span className="font-semibold">XAUUSD</span>
                     <span className={`size-2 rounded-full ${fresh ? "bg-[#3dbe86]" : "bg-[#e0b15a]"}`} />
                     <span className="text-xs text-muted-foreground">{fresh ? t.live : t.delayed}</span>
                   </div>

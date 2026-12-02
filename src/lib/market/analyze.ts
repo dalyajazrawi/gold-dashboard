@@ -15,7 +15,7 @@ import {
 } from "./liquidity";
 import { buildSignals, signalJournal } from "./signals";
 import { readStructure } from "./structure";
-import { SESSION_DEFS, silverBulletsAround, startOfUtcDay, windowsAround } from "./time";
+import { SESSION_DEFS, silverBulletsAround, tradingDayId, tradingDayStart, windowsAround } from "./time";
 import type { Analysis, Candle, MarketBundle, Orb, Timeframe } from "./types";
 
 function clean(candles: Candle[]): Candle[] {
@@ -73,7 +73,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const gaps = price !== null ? buildGaps(chart, structure.atr, price) : [];
   const vwapAll = sessionVwap(chart);
   const todayKey = day.date;
-  const vwap = vwapAll.points.filter((point) => new Date(point.time * 1000).toISOString().slice(0, 10) === todayKey);
+  const vwap = vwapAll.points.filter((point) => tradingDayId(point.time) === todayKey);
   const range = dealingRange(chart, structure);
   const orbs = orbsFrom(fine, nowSec);
   const first = chart[0]?.time ?? nowSec;
@@ -92,7 +92,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   markHits(levels, [fine, chart, h4]);
   const clusters = equalClusters(rawSwingsForClusters(chart, pivot), Math.max((structure.atr || 1) * 0.22, 1.2));
   const boxes = buildBoxes(chart, structure.atr || 1, clusters);
-  const dayStart = startOfUtcDay(nowSec);
+  const dayStart = tradingDayStart(nowSec);
   const signals = buildSignals({
     fine,
     levels,
