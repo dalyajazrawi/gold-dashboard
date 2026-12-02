@@ -188,23 +188,29 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
         text: signal.direction === "buy" ? labels.buy : labels.sell,
       });
     }
-    const lined = analysis.signals.find((signal) => signal.status === "active") ?? analysis.signals[0];
-    if (lined && price !== null) {
+    const active = analysis.signals.find((signal) => signal.status === "active") ?? analysis.signals[0];
+    const hit = analysis.signals.find((signal) => signal.tpHit > 0);
+    const stopped = analysis.signals.find((signal) => signal.status === "stopped" || signal.stoppedLater);
+    const lined = [active, hit, stopped].filter((signal, index, all): signal is NonNullable<typeof signal> => Boolean(signal) && all.indexOf(signal) === index);
+    if (price !== null) {
       const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2) => {
         if (!nearPrice(price, value, value)) return;
         lines.push({ price: value, color, title, style, width });
       };
-      addLine(lined.entry, labels.entry, "#e0b15a", LineStyle.Solid, 2);
-      addLine(lined.stop, labels.stop, "#ff8b7a", LineStyle.Dashed, 1);
-      lined.targets.forEach((target, index) =>
-        addLine(
-          target.price,
-          `${labels.tp}${index + 1} 1:${target.rr.toFixed(1)}`,
-          target.source === "r" ? "#8ea0b8" : "#3dbe86",
-          LineStyle.Dotted,
-          1,
-        ),
-      );
+      for (const signal of lined) {
+        const stopped = signal.status === "stopped" || signal.stoppedLater;
+        addLine(signal.entry, labels.entry, "#e0b15a", LineStyle.Solid, 2);
+        addLine(signal.stop, `${labels.stop}${stopped ? " ✕" : ""}`, "#ff8b7a", LineStyle.Dashed, 1);
+        signal.targets.forEach((target, index) =>
+          addLine(
+            target.price,
+            `${labels.tp}${index + 1}${signal.tpHit > index ? " ✅" : ""} 1:${target.rr.toFixed(1)}`,
+            target.source === "r" ? "#8ea0b8" : "#3dbe86",
+            LineStyle.Dotted,
+            1,
+          ),
+        );
+      }
     }
   }
   if (layers.liquidity) {

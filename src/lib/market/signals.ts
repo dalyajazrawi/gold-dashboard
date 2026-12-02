@@ -15,8 +15,11 @@ import type {
 
 const OPEN_SESSIONS: SessionId[] = ["asia", "europe", "usMorning"];
 const OPEN_WINDOW = 90 * 60;
-/** Gold moves a few dollars on noise. Stops and each extra target stay at least this far apart. */
-const MIN_GOLD_DISTANCE = 10;
+/** Skip liquidity that is only a couple of dollars past the entry or the previous target. */
+const TARGET_GAP = 3;
+/** Preferred stop distance. Drop to the tight floor when $10 would make TP1 pay less than 1R. */
+const MIN_STOP = 10;
+const TIGHT_STOP = 5;
 
 function money(value: number) {
   return Math.round(value * 100) / 100;
@@ -31,17 +34,24 @@ function trendAt(events: StructureEvent[], time: number): Trend {
   return trend;
 }
 
-/** Keep the structural stop, but never closer to entry than the gold minimum. */
-export function soundStop(direction: "buy" | "sell", entry: number, structural: number) {
-  const risk = Math.max(Math.abs(entry - structural), MIN_GOLD_DISTANCE);
+function placeStop(direction: "buy" | "sell", entry: number, structural: number, minDistance: number) {
+  const risk = Math.max(Math.abs(entry - structural), minDistance);
   if (direction === "buy") return money(Math.min(structural, entry - risk));
   return money(Math.max(structural, entry + risk));
 }
 
+/** $10 beyond entry, unless that makes the first liquidity target pay less than 1R. */
+export function chooseStop(direction: "buy" | "sell", entry: number, structural: number, tp1: number | null) {
+  const wide = Math.max(Math.abs(entry - structural), MIN_STOP);
+  if (tp1 !== null && Math.abs(tp1 - entry) / wide < 1) {
+    return placeStop(direction, entry, structural, TIGHT_STOP);
+  }
+  return placeStop(direction, entry, structural, MIN_STOP);
+}
+
 /**
- * TP1, TP2 and TP3 sit at least 1R, 2R and 3R from entry, and at least one R
- * beyond the previous target. A real liquidity level is used when it clears
- * that floor. Otherwise the target is the R multiple itself.
+ * Nearest real liquidity at least $3 past entry, then $3 past each previous target.
+ * R multiples are used only when the trade direction has no liquidity at all.
  */
 export function selectTargets(
   levels: LiquidityLevel[],
@@ -58,32 +68,27 @@ export function selectTargets(
     .filter((level) => level.side === (direction === "buy" ? "buy" : "sell"))
     .filter((level) => (level.price - entry) * sign > 0)
     .sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry));
-  const targets: SignalTarget[] = [];
-  for (let multiple = 1; multiple <= 3; multiple += 1) {
-    const previous = targets[targets.length - 1];
-    const need = Math.max(multiple * risk, previous ? Math.abs(previous.price - entry) + risk : 0);
-    const level = ordered.find((item) => {
-      const distance = (item.price - entry) * sign;
-      return distance + 1e-6 >= need && targets.every((chosen) => Math.abs(chosen.price - item.price) >= risk);
-    });
-    if (level) {
-      const distance = Math.abs(level.price - entry);
-      targets.push({
-        price: money(level.price),
-        rr: money(distance / risk),
-        source: "liquidity",
-        kind: level.kind,
-        session: level.session,
-      });
-    } else {
-      targets.push({
-        price: money(entry + sign * need),
-        rr: money(need / risk),
-        source: "r",
-      });
-    }
+  const picked: LiquidityLevel[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const floor = picked.length === 0 ? entry + sign * TARGET_GAP : picked[picked.length - 1].price + sign * TARGET_GAP;
+    const level = ordered.find((item) => (sign > 0 ? item.price >= floor - 1e-6 : item.price <= floor + 1e-6));
+    if (!level) break;
+    picked.push(level);
   }
-  return targets;
+  if (picked.length) {
+    return picked.map((level) => ({
+      price: money(level.price),
+      rr: money(Math.abs(level.price - entry) / risk),
+      source: "liquidity" as const,
+      kind: level.kind,
+      session: level.session,
+    }));
+  }
+  return [1, 2, 3].map((multiple) => ({
+    price: money(entry + sign * multiple * risk),
+    rr: multiple,
+    source: "r" as const,
+  }));
 }
 
 function settle(signal: Signal, candles: Candle[]) {
@@ -144,10 +149,10 @@ function makeSignal(
   candles: Candle[],
 ): Signal | null {
   const risk = Math.abs(partial.entry - partial.stop);
-  if (risk + 1e-6 < MIN_GOLD_DISTANCE) return null;
+  if (risk + 1e-6 < TIGHT_STOP) return null;
   if (partial.direction === "buy" && !(partial.stop < partial.entry)) return null;
   if (partial.direction === "sell" && !(partial.stop > partial.entry)) return null;
-  if (partial.targets.length !== 3) return null;
+  if (!partial.targets.length) return null;
   const entryCandle = candles.find((candle) => candle.time === partial.time);
   if (entryCandle) {
     const ranStop = partial.direction === "buy" ? entryCandle.low < partial.stop : entryCandle.high > partial.stop;
@@ -184,7 +189,9 @@ export function buildSignals(input: {
       );
       if (breakout) {
         const direction = breakout.close > orb.high ? "buy" : "sell";
-        const stop = soundStop(direction, breakout.close, direction === "buy" ? orb.low : orb.high);
+        const structural = direction === "buy" ? orb.low : orb.high;
+        const preview = selectTargets(input.levels, direction, breakout.close, Math.max(Math.abs(breakout.close - structural), MIN_STOP), breakout.time);
+        const stop = chooseStop(direction, breakout.close, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
         const signal = makeSignal(
           {
             id: `orb-${window.id}-${window.start}`,
@@ -223,7 +230,9 @@ export function buildSignals(input: {
       const swept = sellSide.sort((a, b) => b.price - a.price)[0] ?? buySide.sort((a, b) => a.price - b.price)[0];
       if (!swept) continue;
       const direction = swept.side === "sell" ? "buy" : "sell";
-      const stop = soundStop(direction, candle.close, direction === "buy" ? candle.low : candle.high);
+      const structural = direction === "buy" ? candle.low : candle.high;
+      const preview = selectTargets(input.levels, direction, candle.close, Math.max(Math.abs(candle.close - structural), MIN_STOP), candle.time);
+      const stop = chooseStop(direction, candle.close, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
       const signal = makeSignal(
         {
           id: `sweep-${window.id}-${window.start}`,
@@ -246,7 +255,8 @@ export function buildSignals(input: {
 
     const retest = firstRetest(inside, window.start, input.zones, input.gaps, input.events);
     if (retest) {
-      const stop = soundStop(retest.direction, retest.entry, retest.stop);
+      const preview = selectTargets(input.levels, retest.direction, retest.entry, Math.max(Math.abs(retest.entry - retest.stop), MIN_STOP), retest.time);
+      const stop = chooseStop(retest.direction, retest.entry, retest.stop, preview.find((item) => item.source === "liquidity")?.price ?? null);
       const signal = makeSignal(
         {
           id: `retest-${window.id}-${window.start}`,

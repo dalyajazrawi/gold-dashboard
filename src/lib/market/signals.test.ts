@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatMichigan } from "../format";
-import { buildSignals, selectTargets, soundStop } from "./signals";
+import { buildSignals, chooseStop, selectTargets } from "./signals";
 import type { Candle, LiquidityLevel } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
@@ -24,39 +24,33 @@ test("Michigan time follows Detroit standard and daylight time", () => {
   assert.equal(formatMichigan(Date.parse("2026-07-15T13:30:00Z") / 1000, true), "2026-07-15 09:30");
 });
 
-test("a tight structural stop is widened to ten dollars and stays beyond the structure", () => {
-  assert.equal(soundStop("sell", 3632.1, 3635), 3642.1);
-  assert.equal(soundStop("buy", 3632.1, 3629), 3622.1);
-  assert.equal(soundStop("sell", 3632, 3658), 3658);
+test("a ten-dollar stop stays when the first target still pays, and shrinks when it would not", () => {
+  assert.equal(chooseStop("sell", 3632.1, 3635, 3612), 3642.1);
+  assert.equal(chooseStop("buy", 3632.1, 3629, 3652), 3622.1);
+  assert.equal(chooseStop("sell", 3632, 3658, 3600), 3658);
+  assert.equal(chooseStop("sell", 3632.1, 3635, 3628), 3637.1);
 });
 
-test("targets are at least 1R, 2R and 3R apart, and close liquidity is skipped", () => {
-  const entry = 3632.1;
-  const stop = 3642.1;
+test("targets are the nearest liquidity at least three dollars apart, and bunched levels are skipped", () => {
   const targets = selectTargets(
     [
       level({ id: "near", price: 3612, side: "sell" }),
       level({ id: "nearer", price: 3610.4, side: "sell" }),
       level({ id: "nearest", price: 3609.3, side: "sell" }),
-      level({ id: "far", price: 3580, side: "sell" }),
+      level({ id: "far", price: 3604, side: "sell" }),
     ],
     "sell",
-    entry,
-    stop,
+    3632.1,
+    3642.1,
     asia,
   );
-  assert.equal(targets.length, 3);
-  assert.equal(targets[0].source, "liquidity");
-  assert.equal(targets[0].price, 3612);
+  assert.deepEqual(
+    targets.map((target) => target.price),
+    [3612, 3604],
+  );
+  assert.ok(targets.every((target) => target.source === "liquidity"));
   assert.equal(targets[0].rr, 2.01);
-  assert.ok(!targets.some((target) => target.price === 3610.4 || target.price === 3609.3));
-  assert.equal(targets[1].source, "liquidity");
-  assert.equal(targets[1].price, 3580);
-  assert.ok(targets[0].price - targets[1].price >= 10);
-  assert.equal(targets[2].source, "r");
-  assert.equal(targets[2].price, 3570);
-  assert.ok(targets[2].rr >= 3);
-  for (const target of targets) assert.ok(target.rr >= 1);
+  assert.ok(targets[1].price <= 3612 - 3);
 });
 
 test("missing liquidity falls back to the R multiple", () => {
@@ -96,12 +90,11 @@ test("an opening-range close becomes a buy and keeps a wide stop", () => {
   assert.ok(orb);
   assert.equal(orb?.entry, 3648);
   assert.equal(orb?.stop, 3624);
-  assert.equal(orb?.targets[0].price, 3678);
-  assert.equal(orb?.targets[0].source, "liquidity");
-  assert.equal(orb?.targets[1].price, 3710);
-  assert.equal(orb?.targets[1].source, "liquidity");
-  assert.equal(orb?.targets[2].source, "r");
-  assert.ok((orb?.targets[2].price ?? 0) >= 3648 + 3 * 24 - 0.05 || (orb?.targets[2].price ?? 0) > orb!.targets[1].price + 24 - 0.05);
+  assert.deepEqual(
+    orb?.targets.map((target) => target.price),
+    [3655, 3678, 3682],
+  );
+  assert.ok(orb?.targets.every((target) => target.source === "liquidity"));
 });
 
 test("a later tag of a spaced target is a hit, and a stop first is a stop", () => {

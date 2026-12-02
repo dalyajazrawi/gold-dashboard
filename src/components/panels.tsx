@@ -330,7 +330,10 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                   </dd>
                 </div>
                 <div className="rounded-xl bg-card px-2 py-2">
-                  <dt className="text-xs text-muted-foreground">{t.stop}</dt>
+                  <dt className="text-xs text-muted-foreground">
+                    {t.stop}
+                    {signal.status === "stopped" || signal.stoppedLater ? " ✕" : ""}
+                  </dt>
                   <dd className="mt-1 text-sm font-semibold">
                     <Num>{formatPrice(signal.stop)}</Num>
                   </dd>
@@ -338,22 +341,32 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                     <Num>R {formatPrice(Math.abs(signal.entry - signal.stop))}</Num>
                   </dd>
                 </div>
-                {signal.targets.map((target, index) => (
-                  <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
-                    <dt className="text-xs text-muted-foreground">
-                      {t.tp} {index + 1}
-                      {signal.tpHit > index ? ` · ${t.hit}` : ""}
-                    </dt>
-                    <dd className="mt-1 text-sm font-semibold">
-                      <Num>{formatPrice(target.price)}</Num>
-                    </dd>
-                    <dd className="text-xs text-muted-foreground">
-                      <Num>1:{target.rr.toFixed(2)}</Num>
-                      {" · "}
-                      {target.source === "r" ? t.rBased : t.fromLiquidity}
-                    </dd>
-                  </div>
-                ))}
+                {[0, 1, 2].map((index) => {
+                  const target = signal.targets[index];
+                  const reached = Boolean(target) && signal.tpHit > index;
+                  return (
+                    <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
+                      <dt className="text-xs text-muted-foreground">
+                        {t.tp} {index + 1}
+                        {reached ? " ✅" : ""}
+                      </dt>
+                      <dd className="mt-1 text-sm font-semibold">
+                        <Num>{target ? formatPrice(target.price) : "—"}</Num>
+                      </dd>
+                      <dd className="text-xs text-muted-foreground">
+                        {target ? (
+                          <>
+                            <Num>1:{target.rr.toFixed(2)}</Num>
+                            {" · "}
+                            {target.source === "r" ? t.rBased : t.fromLiquidity}
+                          </>
+                        ) : (
+                          t.noTargetSlot
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })}
               </dl>
               {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}
             </li>
