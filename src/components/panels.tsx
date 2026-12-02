@@ -323,20 +323,34 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
               </div>
               <p className="mt-2 text-sm">{signalReason(signal, lang)}</p>
               <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-                {[
-                  [t.entry, signal.entry],
-                  [t.stop, signal.stop],
-                  [t.tp + " 1", signal.targets[0]?.price],
-                  [t.tp + " 2", signal.targets[1]?.price],
-                  [t.tp + " 3", signal.targets[2]?.price],
-                ].map(([label, value], index) => (
-                  <div key={String(label)} className="rounded-xl bg-card px-2 py-2">
+                <div className="rounded-xl bg-card px-2 py-2">
+                  <dt className="text-xs text-muted-foreground">{t.entry}</dt>
+                  <dd className="mt-1 text-sm font-semibold">
+                    <Num>{formatPrice(signal.entry)}</Num>
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-card px-2 py-2">
+                  <dt className="text-xs text-muted-foreground">{t.stop}</dt>
+                  <dd className="mt-1 text-sm font-semibold">
+                    <Num>{formatPrice(signal.stop)}</Num>
+                  </dd>
+                  <dd className="text-xs text-muted-foreground">
+                    <Num>R {formatPrice(Math.abs(signal.entry - signal.stop))}</Num>
+                  </dd>
+                </div>
+                {signal.targets.map((target, index) => (
+                  <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
                     <dt className="text-xs text-muted-foreground">
-                      {label}
-                      {index >= 2 && signal.tpHit >= index - 1 ? ` · ${t.hit}` : ""}
+                      {t.tp} {index + 1}
+                      {signal.tpHit > index ? ` · ${t.hit}` : ""}
                     </dt>
                     <dd className="mt-1 text-sm font-semibold">
-                      <Num>{value === undefined ? t.noTargetSlot : formatPrice(value as number)}</Num>
+                      <Num>{formatPrice(target.price)}</Num>
+                    </dd>
+                    <dd className="text-xs text-muted-foreground">
+                      <Num>1:{target.rr.toFixed(2)}</Num>
+                      {" · "}
+                      {target.source === "r" ? t.rBased : t.fromLiquidity}
                     </dd>
                   </div>
                 ))}

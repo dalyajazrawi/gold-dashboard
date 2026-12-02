@@ -130,7 +130,10 @@ export type SignalStatus = "active" | "target" | "stopped" | "unclear";
 
 export type SignalTarget = {
   price: number;
-  kind: LiqKind;
+  /** Reward divided by the entry-to-stop distance. */
+  rr: number;
+  source: "liquidity" | "r";
+  kind?: LiqKind;
   session?: SessionId;
 };
 

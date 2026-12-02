@@ -196,7 +196,15 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       };
       addLine(lined.entry, labels.entry, "#e0b15a", LineStyle.Solid, 2);
       addLine(lined.stop, labels.stop, "#ff8b7a", LineStyle.Dashed, 1);
-      lined.targets.forEach((target, index) => addLine(target.price, `${labels.tp} ${index + 1}`, "#3dbe86", LineStyle.Dotted, 1));
+      lined.targets.forEach((target, index) =>
+        addLine(
+          target.price,
+          `${labels.tp}${index + 1} 1:${target.rr.toFixed(1)}`,
+          target.source === "r" ? "#8ea0b8" : "#3dbe86",
+          LineStyle.Dotted,
+          1,
+        ),
+      );
     }
   }
   if (layers.liquidity) {

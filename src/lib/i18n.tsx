@@ -46,6 +46,8 @@ type Copy = {
   signalsTitle: string;
   emptySignals: string;
   signalRule: string;
+  rBased: string;
+  fromLiquidity: string;
   buy: string;
   sell: string;
   entry: string;
@@ -179,7 +181,9 @@ const ar: Copy = {
   signals: "الإشارات",
   signalsTitle: "إشارات الافتتاح",
   emptySignals: "لا إشارات افتتاح في الشموع المحمّلة. لا نعرض صفقة بلا هدف سيولة حقيقي.",
-  signalRule: "الدخول هو إغلاق الشمعة. الوقف هو الجهة المقابلة لنطاق الافتتاح، أو ذيل السحب، أو حد المنطقة. الأهداف أقرب سيولة في اتجاه الصفقة كانت قائمة قبل الدخول. إن لم يوجد هدف ثالث يبقى فارغًا.",
+  signalRule: "الدخول هو إغلاق الشمعة. الوقف يبقى خلف البنية، ولا يقترب من الدخول أقل من 10 دولارات. الهدف الأول على الأقل 1R، والثاني 2R، والثالث 3R، مع مسافة R كاملة بين هدف وآخر. نأخذ مستوى سيولة حقيقي إن كان أبعد من هذا الحد، وإلا نضع سعر مضاعف R ونكتبه كذلك.",
+  rBased: "مضاعف R",
+  fromLiquidity: "سيولة",
   buy: "شراء",
   sell: "بيع",
   entry: "دخول",
@@ -250,7 +254,7 @@ const ar: Copy = {
     "تغيّر الاتجاه (CHoCH) هو كسر عكس الترند. استمرار الترند (BOS) كسر في اتجاهه.",
     "الفجوة بين ظل الشمعة الأولى وظل الثالثة. إذا أغلق السعر خلفها تصبح فجوة معكوسة.",
     "اليوم السعري يبدأ 00:00 UTC. قمة أمس وقاعه لا يُعرضان إلا إذا غطت الشموع ذلك اليوم كاملًا. الساعات المعروضة بتوقيت ميشيغان.",
-    "الإشارة خلال 90 دقيقة من افتتاح آسيا أو لندن أو نيويورك: كسر أول 15 دقيقة، أو سحب سيولة ثم إغلاق عائد، أو إعادة اختبار طلب أو فجوة مع الترند. الأهداف سيولة كانت قائمة قبل الدخول. إذا لمست شمعة واحدة الوقف والهدف معًا فالنتيجة غير محسومة.",
+    "الإشارة خلال 90 دقيقة من افتتاح آسيا أو لندن أو نيويورك. الأهداف على 1R و2R و3R على الأقل. مستوى السيولة القريب يُتخطى، وإن لم يوجد مستوى بعيد نستخدم مضاعف R.",
   ],
   updated: "آخر تحديث",
   lastCandle: "آخر شمعة",
@@ -319,7 +323,9 @@ const en: Copy = {
   signals: "Signals",
   signalsTitle: "Opening signals",
   emptySignals: "No opening signals in the loaded candles. A trade is not shown without a real liquidity target.",
-  signalRule: "Entry is the candle close. The stop is the far side of the opening range, the sweep wick, or the zone edge. Targets are the nearest liquidity that already existed before entry. A missing third target stays blank.",
+  signalRule: "Entry is the candle close. The stop stays beyond the structure and at least $10 from entry. TP1, TP2 and TP3 are at least 1R, 2R and 3R from entry, with a full R between targets. A real liquidity level is used when it sits beyond that floor. Otherwise the target is the R multiple and is labeled that way.",
+  rBased: "R multiple",
+  fromLiquidity: "Liquidity",
   buy: "Buy",
   sell: "Sell",
   entry: "Entry",
@@ -390,7 +396,7 @@ const en: Copy = {
     "CHoCH is a break against the trend. BOS is a break with the trend.",
     "A gap is space between the first candle's wick and the third. A close through it turns it into an inverse gap.",
     "The price day starts at 00:00 UTC. Prior-day high and low appear only when candles cover that whole day. Clocks on screen are Michigan time.",
-    "A signal can form in the 90 minutes after the Asia, London, or New York open: a break of the first 15 minutes, a liquidity sweep that closes back, or a demand/gap retest with the trend. Targets are liquidity that existed before entry. If one candle touches the stop and a target, the result stays unclear.",
+    "A signal can form in the 90 minutes after the Asia, London, or New York open. Targets are at least 1R, 2R and 3R from entry. A nearby liquidity level is skipped. If none is far enough, the target is the R multiple.",
   ],
   updated: "Updated",
   lastCandle: "Last candle",

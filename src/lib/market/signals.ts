@@ -15,7 +15,12 @@ import type {
 
 const OPEN_SESSIONS: SessionId[] = ["asia", "europe", "usMorning"];
 const OPEN_WINDOW = 90 * 60;
-const MIN_RISK = 0.4;
+/** Gold moves a few dollars on noise. Stops and each extra target stay at least this far apart. */
+const MIN_GOLD_DISTANCE = 10;
+
+function money(value: number) {
+  return Math.round(value * 100) / 100;
+}
 
 function trendAt(events: StructureEvent[], time: number): Trend {
   let trend: Trend = "flat";
@@ -26,20 +31,59 @@ function trendAt(events: StructureEvent[], time: number): Trend {
   return trend;
 }
 
-function uniqueTargets(levels: LiquidityLevel[], direction: "buy" | "sell", entry: number, entryTime: number): SignalTarget[] {
-  const picked: SignalTarget[] = [];
+/** Keep the structural stop, but never closer to entry than the gold minimum. */
+export function soundStop(direction: "buy" | "sell", entry: number, structural: number) {
+  const risk = Math.max(Math.abs(entry - structural), MIN_GOLD_DISTANCE);
+  if (direction === "buy") return money(Math.min(structural, entry - risk));
+  return money(Math.max(structural, entry + risk));
+}
+
+/**
+ * TP1, TP2 and TP3 sit at least 1R, 2R and 3R from entry, and at least one R
+ * beyond the previous target. A real liquidity level is used when it clears
+ * that floor. Otherwise the target is the R multiple itself.
+ */
+export function selectTargets(
+  levels: LiquidityLevel[],
+  direction: "buy" | "sell",
+  entry: number,
+  stop: number,
+  entryTime: number,
+): SignalTarget[] {
+  const risk = Math.abs(entry - stop);
+  const sign = direction === "buy" ? 1 : -1;
   const ordered = levels
     .filter((level) => level.formedAt < entryTime)
     .filter((level) => level.hitAt === undefined || level.hitAt > entryTime)
-    .filter((level) => (direction === "buy" ? level.price > entry + 0.3 : level.price < entry - 0.3))
     .filter((level) => level.side === (direction === "buy" ? "buy" : "sell"))
+    .filter((level) => (level.price - entry) * sign > 0)
     .sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry));
-  for (const level of ordered) {
-    if (picked.some((item) => Math.abs(item.price - level.price) <= 0.3)) continue;
-    picked.push({ price: level.price, kind: level.kind, session: level.session });
-    if (picked.length === 3) break;
+  const targets: SignalTarget[] = [];
+  for (let multiple = 1; multiple <= 3; multiple += 1) {
+    const previous = targets[targets.length - 1];
+    const need = Math.max(multiple * risk, previous ? Math.abs(previous.price - entry) + risk : 0);
+    const level = ordered.find((item) => {
+      const distance = (item.price - entry) * sign;
+      return distance + 1e-6 >= need && targets.every((chosen) => Math.abs(chosen.price - item.price) >= risk);
+    });
+    if (level) {
+      const distance = Math.abs(level.price - entry);
+      targets.push({
+        price: money(level.price),
+        rr: money(distance / risk),
+        source: "liquidity",
+        kind: level.kind,
+        session: level.session,
+      });
+    } else {
+      targets.push({
+        price: money(entry + sign * need),
+        rr: money(need / risk),
+        source: "r",
+      });
+    }
   }
-  return picked;
+  return targets;
 }
 
 function settle(signal: Signal, candles: Candle[]) {
@@ -99,9 +143,11 @@ function makeSignal(
   partial: Omit<Signal, "tpHit" | "status" | "stoppedLater" | "exitTime">,
   candles: Candle[],
 ): Signal | null {
-  if (partial.direction === "buy" && !(partial.stop < partial.entry - MIN_RISK)) return null;
-  if (partial.direction === "sell" && !(partial.stop > partial.entry + MIN_RISK)) return null;
-  if (!partial.targets.length) return null;
+  const risk = Math.abs(partial.entry - partial.stop);
+  if (risk + 1e-6 < MIN_GOLD_DISTANCE) return null;
+  if (partial.direction === "buy" && !(partial.stop < partial.entry)) return null;
+  if (partial.direction === "sell" && !(partial.stop > partial.entry)) return null;
+  if (partial.targets.length !== 3) return null;
   const entryCandle = candles.find((candle) => candle.time === partial.time);
   if (entryCandle) {
     const ranStop = partial.direction === "buy" ? entryCandle.low < partial.stop : entryCandle.high > partial.stop;
@@ -138,7 +184,7 @@ export function buildSignals(input: {
       );
       if (breakout) {
         const direction = breakout.close > orb.high ? "buy" : "sell";
-        const targets = uniqueTargets(input.levels, direction, breakout.close, breakout.time);
+        const stop = soundStop(direction, breakout.close, direction === "buy" ? orb.low : orb.high);
         const signal = makeSignal(
           {
             id: `orb-${window.id}-${window.start}`,
@@ -147,8 +193,8 @@ export function buildSignals(input: {
             kind: "orb",
             time: breakout.time,
             entry: breakout.close,
-            stop: direction === "buy" ? orb.low : orb.high,
-            targets,
+            stop,
+            targets: selectTargets(input.levels, direction, breakout.close, stop, breakout.time),
             trend: trendAt(input.events, breakout.time),
           },
           candles,
@@ -177,7 +223,7 @@ export function buildSignals(input: {
       const swept = sellSide.sort((a, b) => b.price - a.price)[0] ?? buySide.sort((a, b) => a.price - b.price)[0];
       if (!swept) continue;
       const direction = swept.side === "sell" ? "buy" : "sell";
-      const targets = uniqueTargets(input.levels, direction, candle.close, candle.time);
+      const stop = soundStop(direction, candle.close, direction === "buy" ? candle.low : candle.high);
       const signal = makeSignal(
         {
           id: `sweep-${window.id}-${window.start}`,
@@ -186,8 +232,8 @@ export function buildSignals(input: {
           kind: "sweep",
           time: candle.time,
           entry: candle.close,
-          stop: direction === "buy" ? candle.low : candle.high,
-          targets,
+          stop,
+          targets: selectTargets(input.levels, direction, candle.close, stop, candle.time),
           trend: trendAt(input.events, candle.time),
         },
         candles,
@@ -200,7 +246,7 @@ export function buildSignals(input: {
 
     const retest = firstRetest(inside, window.start, input.zones, input.gaps, input.events);
     if (retest) {
-      const targets = uniqueTargets(input.levels, retest.direction, retest.entry, retest.time);
+      const stop = soundStop(retest.direction, retest.entry, retest.stop);
       const signal = makeSignal(
         {
           id: `retest-${window.id}-${window.start}`,
@@ -209,8 +255,8 @@ export function buildSignals(input: {
           kind: "retest",
           time: retest.time,
           entry: retest.entry,
-          stop: retest.stop,
-          targets,
+          stop,
+          targets: selectTargets(input.levels, retest.direction, retest.entry, stop, retest.time),
           trend: retest.trend,
           retest: retest.retest,
         },
