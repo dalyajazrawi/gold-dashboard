@@ -100,6 +100,9 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     gaps,
     events: structure.events,
     nowSec,
+    range,
+    vwap,
+    orbs,
   });
   const journal = buildJournal({ events: structure.events, levels, boxes, dayStart });
   journal.entries.push(...signalJournal(signals, dayStart));

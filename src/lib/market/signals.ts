@@ -1,25 +1,32 @@
 import { windowsAround } from "./time";
 import type {
   Candle,
+  DealingRange,
   Gap,
   JournalEntry,
   LiquidityLevel,
+  Orb,
   SessionId,
   Signal,
   SignalStatus,
   SignalTarget,
   StructureEvent,
   Trend,
+  VwapPoint,
   Zone,
 } from "./types";
 
 const OPEN_SESSIONS: SessionId[] = ["asia", "europe", "usMorning"];
 const OPEN_WINDOW = 90 * 60;
-/** Skip liquidity that is only a couple of dollars past the entry or the previous target. */
-const TARGET_GAP = 3;
+/** First target has to clear the entry by about two dollars. Nearer prices are noise. */
+const MIN_BEYOND = 2;
+/** Prices this close are the same zone, so the trade does not stop twice inside it. */
+const MERGE_GAP = 1.5;
 /** Preferred stop distance. Drop to the tight floor when $10 would make TP1 pay less than 1R. */
 const MIN_STOP = 10;
 const TIGHT_STOP = 5;
+
+type Anchor = { price: number; kind?: LiquidityLevel["kind"]; session?: SessionId };
 
 function money(value: number) {
   return Math.round(value * 100) / 100;
@@ -50,45 +57,105 @@ export function chooseStop(direction: "buy" | "sell", entry: number, structural:
 }
 
 /**
- * Nearest real liquidity at least $3 past entry, then $3 past each previous target.
- * R multiples are used only when the trade direction has no liquidity at all.
+ * Walk the chart zone by zone. TP1 is the nearest zone at least $2 beyond the entry.
+ * The next two targets are the next distinct zones. Levels within $1.50 belong to one zone.
+ * R multiples are used only when that direction has no chart level at all.
  */
 export function selectTargets(
-  levels: LiquidityLevel[],
+  anchors: Anchor[],
   direction: "buy" | "sell",
   entry: number,
   stop: number,
-  entryTime: number,
 ): SignalTarget[] {
   const risk = Math.abs(entry - stop);
   const sign = direction === "buy" ? 1 : -1;
-  const ordered = levels
-    .filter((level) => level.formedAt < entryTime)
-    .filter((level) => level.hitAt === undefined || level.hitAt > entryTime)
-    .filter((level) => level.side === (direction === "buy" ? "buy" : "sell"))
-    .filter((level) => (level.price - entry) * sign > 0)
-    .sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry));
-  const picked: LiquidityLevel[] = [];
-  for (let index = 0; index < 3; index += 1) {
-    const floor = picked.length === 0 ? entry + sign * TARGET_GAP : picked[picked.length - 1].price + sign * TARGET_GAP;
-    const level = ordered.find((item) => (sign > 0 ? item.price >= floor - 1e-6 : item.price <= floor + 1e-6));
-    if (!level) break;
-    picked.push(level);
-  }
-  if (picked.length) {
-    return picked.map((level) => ({
-      price: money(level.price),
-      rr: money(Math.abs(level.price - entry) / risk),
-      source: "liquidity" as const,
-      kind: level.kind,
-      session: level.session,
+  const beyond = anchors
+    .filter((anchor) => Number.isFinite(anchor.price) && (anchor.price - entry) * sign > 1e-6)
+    .sort((a, b) => (a.price - b.price) * sign);
+  if (!beyond.length) {
+    return [1, 2, 3].map((multiple) => ({
+      price: money(entry + sign * multiple * risk),
+      rr: multiple,
+      source: "r" as const,
     }));
   }
-  return [1, 2, 3].map((multiple) => ({
-    price: money(entry + sign * multiple * risk),
-    rr: multiple,
-    source: "r" as const,
+  const eligible = beyond.filter((anchor) => (anchor.price - entry) * sign + 1e-9 >= MIN_BEYOND);
+  const zones: Anchor[] = [];
+  let lastPrice: number | null = null;
+  for (const anchor of eligible) {
+    if (lastPrice === null || Math.abs(anchor.price - lastPrice) > MERGE_GAP + 1e-9) zones.push(anchor);
+    lastPrice = anchor.price;
+  }
+  return zones.slice(0, 3).map((anchor) => ({
+    price: money(anchor.price),
+    rr: money(Math.abs(anchor.price - entry) / risk),
+    source: "liquidity" as const,
+    kind: anchor.kind,
+    session: anchor.session,
   }));
+}
+
+function chartAnchors(
+  input: {
+    levels: LiquidityLevel[];
+    zones: Zone[];
+    gaps: Gap[];
+    range?: DealingRange | null;
+    vwap?: VwapPoint[];
+    orbs?: Orb[];
+  },
+  direction: "buy" | "sell",
+  entry: number,
+): Anchor[] {
+  const sign = direction === "buy" ? 1 : -1;
+  const anchors: Anchor[] = [];
+  const add = (price: number, kind?: LiquidityLevel["kind"], session?: SessionId) => {
+    if (!Number.isFinite(price) || (price - entry) * sign <= 1e-6) return;
+    anchors.push({ price, kind, session });
+  };
+  const addBand = (low: number, high: number, ce?: number) => {
+    const near = direction === "buy" ? Math.min(low, high) : Math.max(low, high);
+    const far = direction === "buy" ? Math.max(low, high) : Math.min(low, high);
+    if ((near - entry) * sign > 1e-6) add(near);
+    else if ((far - entry) * sign > 1e-6) add(far);
+    if (ce !== undefined) add(ce);
+  };
+  // Equal highs and lows, session extremes, prior-day high and low, and 4H swings
+  // already live on these levels. Every minor pivot is not added: a staircase of
+  // them would glue separate zones into one target.
+  for (const level of input.levels) add(level.price, level.kind, level.session);
+  for (const gap of input.gaps) addBand(gap.low, gap.high, gap.ce);
+  for (const zone of input.zones) addBand(zone.low, zone.high);
+  for (const orb of input.orbs ?? []) addBand(orb.low, orb.high, orb.ce);
+  if (input.range) {
+    add(input.range.eq);
+    add(input.range.premium);
+    add(input.range.discount);
+    add(input.range.high);
+    add(input.range.low);
+  }
+  const latestVwap = input.vwap?.length ? input.vwap[input.vwap.length - 1].value : undefined;
+  if (latestVwap !== undefined) add(latestVwap);
+  return anchors;
+}
+
+function placeTargets(
+  input: {
+    levels: LiquidityLevel[];
+    zones: Zone[];
+    gaps: Gap[];
+    range?: DealingRange | null;
+    vwap?: VwapPoint[];
+    orbs?: Orb[];
+  },
+  direction: "buy" | "sell",
+  entry: number,
+  structural: number,
+) {
+  const anchors = chartAnchors(input, direction, entry);
+  const preview = selectTargets(anchors, direction, entry, Math.max(Math.abs(entry - structural), MIN_STOP));
+  const stop = chooseStop(direction, entry, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
+  return { stop, targets: selectTargets(anchors, direction, entry, stop) };
 }
 
 function settle(signal: Signal, candles: Candle[]) {
@@ -170,6 +237,9 @@ export function buildSignals(input: {
   gaps: Gap[];
   events: StructureEvent[];
   nowSec: number;
+  range?: DealingRange | null;
+  vwap?: VwapPoint[];
+  orbs?: Orb[];
 }): Signal[] {
   const candles = input.fine.filter((candle) => Number.isFinite(candle.close));
   if (!candles.length) return [];
@@ -190,8 +260,7 @@ export function buildSignals(input: {
       if (breakout) {
         const direction = breakout.close > orb.high ? "buy" : "sell";
         const structural = direction === "buy" ? orb.low : orb.high;
-        const preview = selectTargets(input.levels, direction, breakout.close, Math.max(Math.abs(breakout.close - structural), MIN_STOP), breakout.time);
-        const stop = chooseStop(direction, breakout.close, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
+        const placed = placeTargets(input, direction, breakout.close, structural);
         const signal = makeSignal(
           {
             id: `orb-${window.id}-${window.start}`,
@@ -200,8 +269,8 @@ export function buildSignals(input: {
             kind: "orb",
             time: breakout.time,
             entry: breakout.close,
-            stop,
-            targets: selectTargets(input.levels, direction, breakout.close, stop, breakout.time),
+            stop: placed.stop,
+            targets: placed.targets,
             trend: trendAt(input.events, breakout.time),
           },
           candles,
@@ -231,8 +300,7 @@ export function buildSignals(input: {
       if (!swept) continue;
       const direction = swept.side === "sell" ? "buy" : "sell";
       const structural = direction === "buy" ? candle.low : candle.high;
-      const preview = selectTargets(input.levels, direction, candle.close, Math.max(Math.abs(candle.close - structural), MIN_STOP), candle.time);
-      const stop = chooseStop(direction, candle.close, structural, preview.find((item) => item.source === "liquidity")?.price ?? null);
+      const placed = placeTargets(input, direction, candle.close, structural);
       const signal = makeSignal(
         {
           id: `sweep-${window.id}-${window.start}`,
@@ -241,8 +309,8 @@ export function buildSignals(input: {
           kind: "sweep",
           time: candle.time,
           entry: candle.close,
-          stop,
-          targets: selectTargets(input.levels, direction, candle.close, stop, candle.time),
+          stop: placed.stop,
+          targets: placed.targets,
           trend: trendAt(input.events, candle.time),
         },
         candles,
@@ -255,8 +323,7 @@ export function buildSignals(input: {
 
     const retest = firstRetest(inside, window.start, input.zones, input.gaps, input.events);
     if (retest) {
-      const preview = selectTargets(input.levels, retest.direction, retest.entry, Math.max(Math.abs(retest.entry - retest.stop), MIN_STOP), retest.time);
-      const stop = chooseStop(retest.direction, retest.entry, retest.stop, preview.find((item) => item.source === "liquidity")?.price ?? null);
+      const placed = placeTargets(input, retest.direction, retest.entry, retest.stop);
       const signal = makeSignal(
         {
           id: `retest-${window.id}-${window.start}`,
@@ -265,8 +332,8 @@ export function buildSignals(input: {
           kind: "retest",
           time: retest.time,
           entry: retest.entry,
-          stop,
-          targets: selectTargets(input.levels, retest.direction, retest.entry, stop, retest.time),
+          stop: placed.stop,
+          targets: placed.targets,
           trend: retest.trend,
           retest: retest.retest,
         },

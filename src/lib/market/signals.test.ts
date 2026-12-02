@@ -31,9 +31,10 @@ test("a ten-dollar stop stays when the first target still pays, and shrinks when
   assert.equal(chooseStop("sell", 3632.1, 3635, 3628), 3637.1);
 });
 
-test("targets are the nearest liquidity at least three dollars apart, and bunched levels are skipped", () => {
+test("targets walk the next zones and merge prices within a dollar and a half", () => {
   const targets = selectTargets(
     [
+      level({ id: "too-close", price: 3630.5, side: "sell" }),
       level({ id: "near", price: 3612, side: "sell" }),
       level({ id: "nearer", price: 3610.4, side: "sell" }),
       level({ id: "nearest", price: 3609.3, side: "sell" }),
@@ -42,19 +43,42 @@ test("targets are the nearest liquidity at least three dollars apart, and bunche
     "sell",
     3632.1,
     3642.1,
-    asia,
   );
   assert.deepEqual(
     targets.map((target) => target.price),
-    [3612, 3604],
+    [3612, 3610.4, 3604],
   );
   assert.ok(targets.every((target) => target.source === "liquidity"));
   assert.equal(targets[0].rr, 2.01);
-  assert.ok(targets[1].price <= 3612 - 3);
+  assert.equal(targets[1].price, 3610.4);
+});
+
+test("a buy walks equilibrium before the far session high", () => {
+  const targets = selectTargets(
+    [
+      { price: 3625.95 },
+      { price: 3627.73 },
+      { price: 3628.78 },
+      { price: 3630.06 },
+      { price: 3631.12 },
+      { price: 3634.51 },
+      { price: 3635.11 },
+      { price: 3636.07 },
+      { price: 3654.07 },
+    ],
+    "buy",
+    3625.28,
+    3612.66,
+  );
+  assert.equal(targets[0].price, 3627.73);
+  assert.ok(targets[0].price >= 3627 && targets[0].price <= 3631);
+  assert.equal(targets[1].price, 3634.51);
+  assert.equal(targets[2].price, 3654.07);
+  assert.ok(targets.every((target) => target.source === "liquidity"));
 });
 
 test("missing liquidity falls back to the R multiple", () => {
-  const targets = selectTargets([], "buy", 3600, 3590, asia);
+  const targets = selectTargets([], "buy", 3600, 3590);
   assert.deepEqual(
     targets.map((target) => target.price),
     [3610, 3620, 3630],
