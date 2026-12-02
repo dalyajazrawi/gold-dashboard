@@ -204,13 +204,12 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       addLine(signal.stop, labels.stop, "#ff8b7a", LineStyle.Dashed, 1);
       signal.targets.forEach((target, index) => {
         const marked = signal.tpHit > index;
-        addLine(
-          target.price,
-          `${labels.tp}${index + 1}${marked ? " ✅" : ""} 1:${target.rr.toFixed(1)}`,
-          target.source === "r" ? "#8ea0b8" : "#3dbe86",
-          LineStyle.Dotted,
-          1,
-        );
+        const kind = target.kind ? levelShort({ kind: target.kind, session: target.session }, lang) : target.swing === "high" ? (lang === "ar" ? "قمة" : "Swing high") : target.swing === "low" ? (lang === "ar" ? "قاع" : "Swing low") : "";
+        const title =
+          index === 3
+            ? `${lang === "ar" ? "TP4 سيولة" : "TP4 liquidity"}${kind ? ` · ${kind}` : ""}${marked ? " ✅" : ""}`
+            : `${labels.tp}${index + 1}${marked ? " ✅" : ""} 1:${target.rr.toFixed(1)}`;
+        addLine(target.price, title, target.source === "r" ? "#8ea0b8" : "#3dbe86", LineStyle.Dotted, 1);
       });
     }
   }

@@ -311,7 +311,7 @@ function SideWord({ direction }: { direction: Signal["direction"] }) {
 }
 
 function SignalLevels({ signal }: { signal: Signal }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
       <div className="rounded-xl bg-card px-2 py-2">
@@ -322,7 +322,7 @@ function SignalLevels({ signal }: { signal: Signal }) {
       </div>
       <div className="rounded-xl bg-card px-2 py-2">
         <dt className="text-xs text-muted-foreground">
-          {t.stop}
+          {signal.extended ? t.trailStop : t.stop}
           {signal.status === "stopped" || signal.stoppedLater ? " ✕" : ""}
         </dt>
         <dd className="mt-1 text-sm font-semibold">
@@ -332,13 +332,13 @@ function SignalLevels({ signal }: { signal: Signal }) {
           <Num>R {formatPrice(Math.abs(signal.entry - signal.stop))}</Num>
         </dd>
       </div>
-      {[0, 1, 2].map((index) => {
+      {Array.from({ length: Math.max(3, signal.targets.length) }, (_, index) => {
         const target = signal.targets[index];
         const reached = Boolean(target) && signal.tpHit > index;
         return (
           <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
             <dt className="text-xs text-muted-foreground">
-              {t.tp} {index + 1}
+              {index === 3 ? (lang === "ar" ? "TP4 سيولة" : "TP4 liquidity") : `${t.tp} ${index + 1}`}
               {reached ? " ✅" : ""}
             </dt>
             <dd className="mt-1 text-sm font-semibold">
@@ -383,6 +383,11 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                 <Num className="text-xs text-muted-foreground">{formatMichigan(open.time, true)}</Num>
               </div>
               <p className="mt-2 text-sm">{signalReason(open, lang)}</p>
+              {open.extended && !open.extensionExit ? (
+                <p className="mt-2 text-sm font-medium text-[#22ff88] [text-shadow:0_0_6px_#22ff88]">
+                  {t.extendBanner} <Num>{formatPrice(open.targets[3]?.price)}</Num>
+                </p>
+              ) : null}
               <SignalLevels signal={open} />
             </article>
           ) : (
@@ -401,6 +406,7 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                       <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
                     </div>
                     <SignalLevels signal={signal} />
+                    {signal.extensionExit === "trail" ? <p className="mt-2 text-xs text-muted-foreground">{t.trailExit}</p> : null}
                     {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}
                   </li>
                 ))}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { diffHits, type HitAlert, type HitSnapshot } from "@/lib/alerts";
 import { playHits, suspendAudio, unlockAudio } from "@/lib/chime";
+import { formatPrice } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type { Signal } from "@/lib/market/types";
 
@@ -13,6 +14,7 @@ function snapshot(signal: Signal): HitSnapshot {
     id: signal.id,
     tpHit: signal.tpHit,
     stopHit: signal.status === "stopped" || signal.stoppedLater,
+    extended: Boolean(signal.extended) && signal.extensionExit === undefined,
   };
 }
 
@@ -20,6 +22,7 @@ function alertText(alert: HitAlert, signal: Signal, t: ReturnType<typeof useI18n
   const side = signal.direction === "buy" ? t.buy : t.sell;
   const session = t.sessions[signal.session];
   if (alert.kind === "stop") return `✕ ${t.stopReached} — ${side} ${session}`;
+  if (alert.kind === "extend") return `${t.extendBanner} ${formatPrice(signal.targets[3]?.price)}`;
   return `✅ ${t.tp} ${alert.targetIndex + 1} ${t.targetReached} — ${side} ${session}`;
 }
 
@@ -53,10 +56,15 @@ export function useSignalAlerts(signals: Signal[] | null) {
     const current = signals.map(snapshot);
     const { alerts, next } = diffHits(seen.current, current);
     seen.current = next;
-    if (!alerts.length || !wanted) return;
-    if (liveRef.current) playHits(alerts.map((alert) => alert.kind));
+    if (!alerts.length) return;
+    const audible = wanted ? alerts : alerts.filter((alert) => alert.kind === "extend");
+    if (!audible.length) return;
+    if (wanted && liveRef.current) {
+      playHits(audible.map((alert) => (alert.kind === "stop" ? "stop" : "target")));
+    }
+    const shown = wanted ? audible : audible.filter((alert) => alert.kind === "extend");
     const byId = new Map(signals.map((signal) => [signal.id, signal]));
-    const fresh = alerts.flatMap((alert) => {
+    const fresh = shown.flatMap((alert) => {
       const signal = byId.get(alert.id);
       if (!signal) return [];
       toastId.current += 1;

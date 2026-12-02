@@ -1,3 +1,4 @@
+import { readStructure } from "./structure";
 import { windowsAround } from "./time";
 import type {
   Candle,
@@ -11,6 +12,7 @@ import type {
   SignalStatus,
   SignalTarget,
   StructureEvent,
+  Swing,
   Trend,
   VwapPoint,
   Zone,
@@ -208,7 +210,9 @@ function settle(signal: Signal, candles: Candle[]) {
 }
 
 export function tradeFinished(signal: Signal) {
+  if (signal.extensionExit === "trail") return true;
   if (signal.stopHitAt !== undefined) return true;
+  if (signal.extended) return signal.tpHit >= signal.targets.length;
   return signal.targets.length > 0 && signal.tpHit >= signal.targets.length;
 }
 
@@ -218,13 +222,13 @@ export function chartSignal(signals: Signal[]): Signal | null {
 }
 
 function samePlan(left: Signal, right: Signal) {
-  return (
-    left.entry === right.entry &&
-    left.stop === right.stop &&
-    left.direction === right.direction &&
-    left.targets.length === right.targets.length &&
-    left.targets.every((target, index) => target.price === right.targets[index]?.price)
-  );
+  const count = Math.min(3, left.targets.length, right.targets.length);
+  if (left.entry !== right.entry || left.direction !== right.direction) return false;
+  if (Math.min(3, left.targets.length) !== Math.min(3, right.targets.length)) return false;
+  for (let index = 0; index < count; index += 1) {
+    if (left.targets[index]?.price !== right.targets[index]?.price) return false;
+  }
+  return true;
 }
 
 /**
@@ -240,18 +244,12 @@ export function stabilizeSignals(previous: Signal[], computed: Signal[]): Signal
     const prior = priorById.get(signal.id);
     if (!prior) {
       merged.push(signal);
-    } else if (tradeFinished(prior) || !samePlan(prior, signal)) {
+    } else if (prior.extended && !signal.extended && signal.extensionExit !== "trail" && signal.stopHitAt === undefined) {
       merged.push(prior);
+    } else if (samePlan(prior, signal)) {
+      merged.push(signal);
     } else {
-      merged.push({
-        ...prior,
-        tpHit: signal.tpHit,
-        targetHitAt: signal.targetHitAt,
-        status: signal.status,
-        exitTime: signal.exitTime,
-        stopHitAt: signal.stopHitAt,
-        stoppedLater: signal.stoppedLater,
-      });
+      merged.push(prior);
     }
     seen.add(signal.id);
   }
@@ -419,7 +417,143 @@ export function buildSignals(input: {
     }
   }
 
-  return signals.sort((a, b) => b.time - a.time);
+  const structure = readStructure(candles, 3);
+  return signals.map((signal) => extendSignal(signal, candles, structure.events, structure.swings, input.levels, input.vwap ?? [])).sort((a, b) => b.time - a.time);
+}
+
+const LIQUIDITY_KINDS = new Set<LiquidityLevel["kind"]>(["pdh", "pdl", "sessionHigh", "sessionLow", "h4High", "h4Low", "eqHigh", "eqLow"]);
+
+function structureHolds(swings: Swing[], direction: "buy" | "sell", from: number, until: number) {
+  const after = swings.filter((swing) => swing.time > from && swing.time <= until);
+  const highs = after.filter((swing) => swing.kind === "high");
+  const lows = after.filter((swing) => swing.kind === "low");
+  if (direction === "buy") {
+    for (let index = 1; index < highs.length; index += 1) if (highs[index].price < highs[index - 1].price) return false;
+    for (let index = 1; index < lows.length; index += 1) if (lows[index].price < lows[index - 1].price) return false;
+    return true;
+  }
+  for (let index = 1; index < highs.length; index += 1) if (highs[index].price > highs[index - 1].price) return false;
+  for (let index = 1; index < lows.length; index += 1) if (lows[index].price > lows[index - 1].price) return false;
+  return true;
+}
+
+function opposingBreak(events: StructureEvent[], direction: "buy" | "sell", from: number, until: number) {
+  const against = direction === "buy" ? "down" : "up";
+  return events.some((event) => event.kind === "CHoCH" && event.direction === against && event.time > from && event.time <= until);
+}
+
+function vwapAllows(vwap: VwapPoint[], direction: "buy" | "sell", time: number, close: number) {
+  const point = [...vwap].reverse().find((item) => item.time <= time);
+  if (!point) return true;
+  return direction === "buy" ? close >= point.value : close <= point.value;
+}
+
+/** Next pure liquidity level at least $2 past TP3. Not a gap, VWAP, or an R multiple. */
+export function nextLiquidityTarget(
+  levels: LiquidityLevel[],
+  swings: Swing[],
+  direction: "buy" | "sell",
+  tp3: number,
+  entry: number,
+  stop: number,
+  until: number,
+): SignalTarget | null {
+  const sign = direction === "buy" ? 1 : -1;
+  const pool: SignalTarget[] = [];
+  for (const level of levels) {
+    if (!LIQUIDITY_KINDS.has(level.kind) || level.formedAt > until) continue;
+    if ((level.price - tp3) * sign < 2 - 1e-6) continue;
+    pool.push({
+      price: money(level.price),
+      rr: money(Math.abs(level.price - entry) / Math.abs(entry - stop)),
+      source: "liquidity",
+      kind: level.kind,
+      session: level.session,
+    });
+  }
+  for (const swing of swings) {
+    if (swing.time > until) continue;
+    if (direction === "buy" && swing.kind !== "high") continue;
+    if (direction === "sell" && swing.kind !== "low") continue;
+    if ((swing.price - tp3) * sign < 2 - 1e-6) continue;
+    pool.push({
+      price: money(swing.price),
+      rr: money(Math.abs(swing.price - entry) / Math.abs(entry - stop)),
+      source: "liquidity",
+      swing: swing.kind,
+    });
+  }
+  pool.sort((a, b) => (a.price - b.price) * sign);
+  return pool[0] ?? null;
+}
+
+/**
+ * After TP3, keep the trade open only when the closed candles still trend.
+ * The stop then trails to TP2 and TP4 is the next liquidity level.
+ */
+export function extendSignal(
+  signal: Signal,
+  candles: Candle[],
+  events: StructureEvent[],
+  swings: Swing[],
+  levels: LiquidityLevel[],
+  vwap: VwapPoint[] = [],
+): Signal {
+  if (signal.targets.length < 3 || signal.tpHit < 3 || signal.stopHitAt !== undefined || signal.status === "unclear") return signal;
+  const tp3 = signal.targets[2];
+  const tp2 = signal.targets[1];
+  if (!tp3 || !tp2) return signal;
+  const hitTime = signal.targetHitAt[2];
+  const hitCandle = candles.find((candle) => candle.closed && candle.time === hitTime);
+  if (!hitCandle) return signal;
+  const closedBeyond = signal.direction === "buy" ? hitCandle.close >= tp3.price : hitCandle.close <= tp3.price;
+  const trailWouldHaveFailed = signal.direction === "buy" ? hitCandle.low <= tp2.price : hitCandle.high >= tp2.price;
+  if (
+    !closedBeyond ||
+    trailWouldHaveFailed ||
+    opposingBreak(events, signal.direction, signal.time, hitCandle.time) ||
+    !structureHolds(swings, signal.direction, signal.time, hitCandle.time) ||
+    !vwapAllows(vwap, signal.direction, hitCandle.time, hitCandle.close)
+  ) {
+    return signal;
+  }
+  const trail = tp2.price;
+  const tp4 = nextLiquidityTarget(levels, swings, signal.direction, tp3.price, signal.entry, trail, hitCandle.time);
+  if (!tp4) return signal;
+  const extended: Signal = {
+    ...signal,
+    extended: true,
+    stop: trail,
+    targets: [...signal.targets.slice(0, 3), tp4],
+    status: "target",
+    stopHitAt: undefined,
+    stoppedLater: false,
+  };
+  for (const candle of candles) {
+    if (!candle.closed || candle.time <= hitCandle.time) continue;
+    const stopHit = extended.direction === "buy" ? candle.low <= trail : candle.high >= trail;
+    const reached = extended.direction === "buy" ? candle.high >= tp4.price : candle.low <= tp4.price;
+    const broke = opposingBreak(events, extended.direction, hitCandle.time, candle.time) && events.some((event) => event.time === candle.time && event.kind === "CHoCH");
+    if (reached && !stopHit) {
+      extended.tpHit = 4;
+      extended.targetHitAt = [...extended.targetHitAt, candle.time];
+      extended.extensionExit = "tp4";
+      extended.exitTime = candle.time;
+      extended.status = "target";
+      return extended;
+    }
+    if (stopHit || broke) {
+      extended.extensionExit = "trail";
+      extended.exitTime = candle.time;
+      extended.status = "target";
+      if (stopHit) {
+        extended.stopHitAt = candle.time;
+        extended.stoppedLater = true;
+      }
+      return extended;
+    }
+  }
+  return extended;
 }
 
 function firstRetest(

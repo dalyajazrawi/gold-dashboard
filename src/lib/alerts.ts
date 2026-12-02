@@ -2,18 +2,20 @@ export type HitSnapshot = {
   id: string;
   tpHit: number;
   stopHit: boolean;
+  extended?: boolean;
 };
 
 export type HitAlert =
   | { kind: "target"; id: string; targetIndex: number }
-  | { kind: "stop"; id: string };
+  | { kind: "stop"; id: string }
+  | { kind: "extend"; id: string };
 
 /**
  * Hits already on screen when a signal is first seen are not alerts.
  * A later increase in tpHit, or a stop that was not hit before, is.
  */
 export function diffHits(previous: HitSnapshot[] | null, current: HitSnapshot[]): { alerts: HitAlert[]; next: HitSnapshot[] } {
-  const next = current.map((row) => ({ id: row.id, tpHit: row.tpHit, stopHit: row.stopHit }));
+  const next = current.map((row) => ({ id: row.id, tpHit: row.tpHit, stopHit: row.stopHit, extended: Boolean(row.extended) }));
   if (previous === null) return { alerts: [], next };
   const prior = new Map(previous.map((row) => [row.id, row]));
   const alerts: HitAlert[] = [];
@@ -26,6 +28,7 @@ export function diffHits(previous: HitSnapshot[] | null, current: HitSnapshot[])
       alerts.push({ kind: "target", id: row.id, targetIndex: index });
     }
     if (row.stopHit && !old.stopHit) alerts.push({ kind: "stop", id: row.id });
+    if (row.extended && !old.extended) alerts.push({ kind: "extend", id: row.id });
   }
   return { alerts, next };
 }

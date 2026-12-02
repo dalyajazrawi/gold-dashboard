@@ -135,6 +135,8 @@ export type SignalTarget = {
   source: "liquidity" | "r";
   kind?: LiqKind;
   session?: SessionId;
+  /** Swing liquidity has no calendar kind. */
+  swing?: "high" | "low";
 };
 
 export type Signal = {
@@ -156,6 +158,10 @@ export type Signal = {
   stopHitAt?: number;
   stoppedLater: boolean;
   retest?: "demand" | "supply" | "fvg";
+  /** TP3 was hit and the trend was still continuing, so a fourth liquidity target was added. */
+  extended?: boolean;
+  /** How an extended trade ended. Absent while the extension is still open. */
+  extensionExit?: "trail" | "tp4";
 };
 
 export type JournalEntry = {

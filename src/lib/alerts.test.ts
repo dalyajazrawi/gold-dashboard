@@ -8,7 +8,7 @@ test("the first observation records existing hits and stays silent", () => {
   const already = { id: "europe-buy", tpHit: 2, stopHit: true };
   const result = diffHits(null, [already]);
   assert.deepEqual(result.alerts, []);
-  assert.deepEqual(result.next, [already]);
+  assert.deepEqual(result.next, [{ ...already, extended: false }]);
 });
 
 test("an unchanged signal does not alert again", () => {
@@ -51,6 +51,14 @@ test("a signal that appears later with old hits does not chime", () => {
 test("a repeated stop or a lower target count does not alert", () => {
   const stopped = diffHits([{ ...quiet, tpHit: 1, stopHit: true }], [{ ...quiet, tpHit: 0, stopHit: true }]);
   assert.deepEqual(stopped.alerts, []);
+});
+
+test("extending to TP4 alerts once", () => {
+  const seen = [{ id: "europe-buy", tpHit: 3, stopHit: false, extended: false }];
+  const next = diffHits(seen, [{ id: "europe-buy", tpHit: 3, stopHit: false, extended: true }]);
+  assert.deepEqual(next.alerts, [{ kind: "extend", id: "europe-buy" }]);
+  const again = diffHits(next.next, [{ id: "europe-buy", tpHit: 3, stopHit: false, extended: true }]);
+  assert.deepEqual(again.alerts, []);
 });
 
 test("an unclear candle is not a stop if the caller did not mark the stop hit", () => {

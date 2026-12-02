@@ -47,6 +47,9 @@ type Copy = {
   emptySignals: string;
   noOpenSignal: string;
   signalHistory: string;
+  extendBanner: string;
+  trailStop: string;
+  trailExit: string;
   signalRule: string;
   rBased: string;
   fromLiquidity: string;
@@ -189,6 +192,9 @@ const ar: Copy = {
   emptySignals: "لا إشارات افتتاح في الشموع المحمّلة. لا نعرض صفقة بلا هدف سيولة حقيقي.",
   noOpenSignal: "لا إشارة مفتوحة. الصفقات المنتهية تبقى في السجل تحت الرسم فقط.",
   signalHistory: "السجل",
+  extendBanner: "الترند مستمر — كمل للهدف الرابع",
+  trailStop: "وقف متحرك عند الهدف 2",
+  trailExit: "الهدف الثالث + خروج متحرك",
   signalRule: "الدخول هو إغلاق الشمعة. الأهداف تمشي منطقة بمنطقة في اتجاه الصفقة: أقرب منطقة أبعد من الدخول بدولارين على الأقل، ثم المنطقة التالية، ثم التي بعدها. ما بين مستويين أقل من دولار ونصف يُحسب منطقة واحدة. الوقف 10 دولارات على الأقل، ويُقرَّب إلى بنية الصفقة بمسافة 5 دولارات إذا كان الهدف الأول لا يعطي 1R.",
   rBased: "مضاعف R",
   fromLiquidity: "منطقة",
@@ -337,6 +343,9 @@ const en: Copy = {
   emptySignals: "No opening signals in the loaded candles. A trade is not shown without a real liquidity target.",
   noOpenSignal: "No open signal. Finished trades stay in the list below the chart.",
   signalHistory: "History",
+  extendBanner: "Trend still running — continue to target four",
+  trailStop: "Stop trailed to TP2",
+  trailExit: "TP3 + trailing exit",
   signalRule: "Entry is the candle close. Targets walk the chart zone by zone: the first zone at least $2 beyond entry, then the next distinct zone, then the one after that. Levels within $1.50 of each other are one zone. The stop is at least $10, unless that would make TP1 pay less than 1R, in which case it uses the structure with about a $5 minimum.",
   rBased: "R multiple",
   fromLiquidity: "Zone",

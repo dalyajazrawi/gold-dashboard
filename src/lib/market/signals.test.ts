@@ -6,10 +6,12 @@ import {
   chartSignal,
   chooseStop,
   entryOnChart,
+  extendSignal,
   selectTargets,
   stabilizeSignals,
   stopOnChart,
   targetOnChart,
+  tradeFinished,
 } from "./signals";
 import type { Candle, LiquidityLevel, Signal } from "./types";
 
@@ -331,4 +333,49 @@ test("a shifted window and a live wick keep the same open signal", () => {
     still?.targets.map((target) => target.price),
     open?.targets.map((target) => target.price),
   );
+});
+
+test("TP3 extends to the next liquidity level and trails the stop to TP2", () => {
+  const signal = trade({
+    id: "ext",
+    time: 1_000,
+    entry: 100,
+    stop: 90,
+    targets: [
+      { price: 110, rr: 1, source: "liquidity" },
+      { price: 120, rr: 2, source: "liquidity" },
+      { price: 130, rr: 3, source: "liquidity" },
+    ],
+    tpHit: 3,
+    targetHitAt: [1_100, 1_200, 1_300],
+    status: "target",
+  });
+  const hit = candle(1_300, 128, 132, 125, 131);
+  const levels = [level({ id: "pdh", price: 140, side: "buy", kind: "pdh", formedAt: 500 })];
+  const extended = extendSignal(signal, [hit, candle(1_400, 131, 133, 128, 132)], [], [], levels, [{ time: 1_300, value: 120 }]);
+  assert.equal(extended.extended, true);
+  assert.equal(extended.stop, 120);
+  assert.equal(extended.targets[3]?.price, 140);
+  assert.equal(extended.targets[3]?.kind, "pdh");
+  assert.equal(tradeFinished(extended), false);
+
+  const rejected = extendSignal(
+    signal,
+    [hit],
+    [{ index: 0, time: 1_300, kind: "CHoCH", direction: "down", level: 125 }],
+    [],
+    levels,
+    [],
+  );
+  assert.equal(rejected.extended, undefined);
+  assert.equal(tradeFinished(rejected), true);
+
+  const trailed = extendSignal(signal, [hit, candle(1_500, 132, 133, 119, 121)], [], [], levels, []);
+  assert.equal(trailed.extensionExit, "trail");
+  assert.equal(tradeFinished(trailed), true);
+
+  const reached = extendSignal(signal, [hit, candle(1_500, 132, 141, 131, 140)], [], [], levels, []);
+  assert.equal(reached.tpHit, 4);
+  assert.equal(reached.extensionExit, "tp4");
+  assert.equal(tradeFinished(reached), true);
 });
