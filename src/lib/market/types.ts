@@ -1,0 +1,196 @@
+export type Timeframe = "5m" | "15m" | "1H" | "4H";
+
+export type Candle = {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  closed: boolean;
+};
+
+export type Trend = "up" | "down" | "flat";
+
+export type Swing = {
+  index: number;
+  time: number;
+  price: number;
+  kind: "high" | "low";
+  broken: boolean;
+};
+
+export type StructureEvent = {
+  index: number;
+  time: number;
+  kind: "BOS" | "CHoCH";
+  direction: "up" | "down";
+  level: number;
+};
+
+export type StructureResult = {
+  trend: Trend;
+  swings: Swing[];
+  events: StructureEvent[];
+  protectedHigh: number | null;
+  protectedLow: number | null;
+  atr: number;
+  pivot: number;
+};
+
+export type Zone = {
+  id: string;
+  kind: "demand" | "supply" | "reversal";
+  start: number;
+  end: number;
+  high: number;
+  low: number;
+};
+
+export type Gap = {
+  id: string;
+  kind: "FVG" | "IFVG" | "BPR";
+  direction: "up" | "down";
+  start: number;
+  end: number;
+  high: number;
+  low: number;
+  ce: number;
+};
+
+export type VwapPoint = { time: number; value: number };
+
+export type DealingRange = {
+  high: number;
+  low: number;
+  eq: number;
+  premium: number;
+  discount: number;
+  start: number;
+};
+
+export type SessionId = "asia" | "europe" | "usMorning" | "usEvening";
+
+export type SessionWindow = {
+  id: SessionId;
+  start: number;
+  end: number;
+};
+
+export type Orb = {
+  id: string;
+  session: SessionId;
+  start: number;
+  end: number;
+  high: number;
+  low: number;
+  ce: number;
+};
+
+export type SilverBullet = {
+  id: "london" | "nyAm" | "nyPm";
+  start: number;
+  end: number;
+};
+
+export type LiqKind =
+  | "pdh"
+  | "pdl"
+  | "sessionHigh"
+  | "sessionLow"
+  | "h4High"
+  | "h4Low"
+  | "eqHigh"
+  | "eqLow";
+
+export type LiquidityLevel = {
+  id: string;
+  price: number;
+  kind: LiqKind;
+  side: "buy" | "sell";
+  formedAt: number;
+  session?: SessionId;
+  hit: boolean;
+  hitAt?: number;
+};
+
+export type LiqBox = {
+  id: string;
+  start: number;
+  end: number;
+  high: number;
+  low: number;
+  status: "active" | "breakout" | "breakdown";
+  eventTime?: number;
+  reason: "range" | "equalHighs" | "equalLows";
+};
+
+export type JournalEntry = {
+  time: number;
+  kind: "trend" | "target" | "break";
+  direction: "up" | "down";
+  price?: number;
+  levelKind?: LiqKind;
+  session?: SessionId;
+};
+
+export type DayStats = {
+  date: string;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  last: number | null;
+  change: number | null;
+  changePct: number | null;
+};
+
+export type PrevDay = {
+  date: string;
+  high: number;
+  low: number;
+  close: number;
+  end: number;
+};
+
+export type MarketBundle = {
+  symbol: "XAU-USDT-SWAP";
+  displaySymbol: "XAUUSDT";
+  venue: "OKX";
+  timeframe: Timeframe;
+  fetchedAt: number;
+  chart: Candle[];
+  fine: Candle[];
+  h4: Candle[];
+};
+
+export type Analysis = {
+  enough: boolean;
+  trend: Trend;
+  htfTrend: Trend;
+  htfLabel: "4H" | "1D";
+  htfEnough: boolean;
+  lastChange: StructureEvent | null;
+  invalidation: { price: number; side: "below" | "above" } | null;
+  nearest: LiquidityLevel | null;
+  structure: StructureResult;
+  zones: Zone[];
+  gaps: Gap[];
+  vwap: VwapPoint[];
+  vwapMode: "volume" | "equal";
+  range: DealingRange | null;
+  orbs: Orb[];
+  bullets: SilverBullet[];
+  levels: LiquidityLevel[];
+  chartLevels: LiquidityLevel[];
+  tableLevels: LiquidityLevel[];
+  boxes: LiqBox[];
+  journal: JournalEntry[];
+  trendChanges: number;
+  targetsHit: number;
+  day: DayStats;
+  prevDay: PrevDay | null;
+  price: number | null;
+  priceTime: number | null;
+  path: LiquidityLevel[];
+  pathMode: "with" | "against" | "flat";
+};

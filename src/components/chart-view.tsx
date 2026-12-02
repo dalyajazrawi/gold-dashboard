@@ -1,0 +1,393 @@
+"use client";
+
+import {
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  LineSeries,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  createTextWatermark,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { useI18n, levelShort } from "@/lib/i18n";
+import type { Layers } from "@/lib/layers";
+import type { Analysis, Candle } from "@/lib/market/types";
+import { utcDay } from "@/lib/market/time";
+import { ChartOverlay, type Band, type Shade } from "./chart-overlay";
+
+export type ChartHandle = {
+  fit: () => void;
+  latest: () => void;
+};
+
+const UP = "#3dbe86";
+const DOWN = "#ef5b6a";
+
+function nearPrice(price: number, high: number, low: number) {
+  const limit = Math.max(120, Math.abs(price) * 0.04);
+  const top = Math.max(high, low);
+  const bottom = Math.min(high, low);
+  return top >= price - limit && bottom <= price + limit;
+}
+
+function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
+  breakout: string;
+  breakdown: string;
+  rangeBox: string;
+  targetTag: string;
+  sessions: Record<string, string>;
+}) {
+  const shades: Shade[] = [];
+  const bands: Band[] = [];
+  const last = analysis.priceTime ?? 0;
+  const price = analysis.price;
+  const closeEnough = (high: number, low: number) => price === null || nearPrice(price, high, low);
+  if (layers.premium && analysis.range) {
+    shades.push(
+      {
+        t1: analysis.range.start,
+        t2: last,
+        p1: analysis.range.high,
+        p2: analysis.range.eq,
+        fill: "rgba(239, 91, 106, 0.07)",
+        fullWidth: true,
+        behind: true,
+      },
+      {
+        t1: analysis.range.start,
+        t2: last,
+        p1: analysis.range.eq,
+        p2: analysis.range.low,
+        fill: "rgba(61, 190, 134, 0.07)",
+        fullWidth: true,
+        behind: true,
+      },
+    );
+  }
+  if (layers.bullet) {
+    for (const bullet of analysis.bullets) {
+      bands.push({ t1: bullet.start, t2: bullet.end, fill: "rgba(224, 177, 90, 0.09)", label: "SB" });
+    }
+  }
+  if (layers.zones) {
+    for (const zone of analysis.zones) {
+      if (!closeEnough(zone.high, zone.low)) continue;
+      const demand = zone.kind === "demand";
+      const reversal = zone.kind === "reversal";
+      shades.push({
+        t1: zone.start,
+        t2: zone.end,
+        p1: zone.high,
+        p2: zone.low,
+        fill: reversal ? "rgba(224, 177, 90, 0.10)" : demand ? "rgba(61, 190, 134, 0.16)" : "rgba(239, 91, 106, 0.16)",
+        stroke: reversal ? "rgba(224, 177, 90, 0.45)" : demand ? "rgba(61, 190, 134, 0.55)" : "rgba(239, 91, 106, 0.55)",
+      });
+    }
+  }
+  if (layers.gaps || layers.ce) {
+    for (const gap of analysis.gaps) {
+      if (!closeEnough(gap.high, gap.low)) continue;
+      const showFill = layers.gaps;
+      shades.push({
+        t1: gap.start,
+        t2: gap.end,
+        p1: gap.high,
+        p2: gap.low,
+        fill: showFill
+          ? gap.kind === "BPR"
+            ? "rgba(224, 177, 90, 0.18)"
+            : gap.kind === "IFVG"
+              ? "rgba(201, 166, 255, 0.18)"
+              : gap.direction === "up"
+                ? "rgba(96, 165, 250, 0.16)"
+                : "rgba(251, 146, 60, 0.16)"
+          : "rgba(0,0,0,0)",
+        stroke: showFill && gap.kind !== "FVG" ? "rgba(224, 177, 90, 0.7)" : undefined,
+        label: showFill && gap.kind !== "FVG" ? gap.kind : undefined,
+        mid: layers.ce,
+      });
+    }
+  }
+  if (layers.orb || layers.ce) {
+    for (const orb of analysis.orbs) {
+      const today = orb.start >= (analysis.day.date ? Date.parse(`${analysis.day.date}T00:00:00Z`) / 1000 : 0);
+      shades.push({
+        t1: orb.start,
+        t2: today ? last : orb.end,
+        p1: orb.high,
+        p2: orb.low,
+        fill: layers.orb ? "rgba(45, 212, 191, 0.13)" : "rgba(0,0,0,0)",
+        stroke: layers.orb ? "rgba(45, 212, 191, 0.7)" : undefined,
+        label: layers.orb ? `ORB ${labels.sessions[orb.session] ?? ""}` : undefined,
+        mid: layers.ce,
+      });
+    }
+  }
+  if (layers.boxes) {
+    for (const box of analysis.boxes) {
+      if (!closeEnough(box.high, box.low)) continue;
+      shades.push({
+        t1: box.start,
+        t2: box.end,
+        p1: box.high,
+        p2: box.low,
+        fill: "rgba(201, 166, 255, 0.12)",
+        stroke: "#c9a6ff",
+        label: box.status === "active" ? labels.rangeBox : undefined,
+      });
+    }
+  }
+  const markers: SeriesMarker<Time>[] = [];
+  if (layers.structure) {
+    for (const event of analysis.structure.events.slice(-8)) {
+      markers.push({
+        time: event.time as UTCTimestamp,
+        position: event.direction === "up" ? "belowBar" : "aboveBar",
+        color: event.direction === "up" ? UP : DOWN,
+        shape: event.direction === "up" ? "arrowUp" : "arrowDown",
+        text: event.kind,
+      });
+    }
+  }
+  if (layers.boxes) {
+    for (const box of analysis.boxes) {
+      if (!box.eventTime || box.status === "active") continue;
+      markers.push({
+        time: box.eventTime as UTCTimestamp,
+        position: box.status === "breakout" ? "belowBar" : "aboveBar",
+        color: "#e0b15a",
+        shape: "circle",
+        text: box.status === "breakout" ? labels.breakout : labels.breakdown,
+      });
+    }
+  }
+  const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2 }[] = [];
+  if (layers.liquidity) {
+    for (const level of analysis.chartLevels) {
+      if (price !== null && !nearPrice(price, level.price, level.price)) continue;
+      const nearest = level.id === analysis.nearest?.id;
+      const title = levelShort(level, lang);
+      lines.push({
+        price: level.price,
+        color: "#c9a6ff",
+        title: nearest ? `${title} · ${labels.targetTag}` : title,
+        style: nearest ? LineStyle.Solid : LineStyle.Dashed,
+        width: nearest ? 2 : 1,
+      });
+    }
+  }
+  if (analysis.invalidation) {
+    lines.push({
+      price: analysis.invalidation.price,
+      color: "#ff8b7a",
+      title: analysis.invalidation.side === "below" ? (lang === "ar" ? "يفشل تحت" : "Fails below") : lang === "ar" ? "يفشل فوق" : "Fails above",
+      style: LineStyle.Dashed,
+      width: 2,
+    });
+  }
+  if (layers.premium && analysis.range) {
+    lines.push({
+      price: analysis.range.eq,
+      color: "#8ea0b8",
+      title: lang === "ar" ? "تعادل" : "EQ",
+      style: LineStyle.Dotted,
+      width: 1,
+    });
+  }
+  return { shades, bands, markers, lines, vwap: layers.vwap ? analysis.vwap : [] };
+}
+
+export const ChartView = forwardRef<
+  ChartHandle,
+  { candles: Candle[]; analysis: Analysis; layers: Layers; timeframe: string }
+>(function ChartView({ candles, analysis, layers, timeframe }, ref) {
+    const { lang, t } = useI18n();
+    const host = useRef<HTMLDivElement>(null);
+    const chartRef = useRef<IChartApi | null>(null);
+    const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+    const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
+    const overlayRef = useRef<ChartOverlay | null>(null);
+    const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+    const linesRef = useRef<IPriceLine[]>([]);
+    const fitted = useRef<string>("");
+    const seen = useRef<Candle[]>([]);
+    const fontRef = useRef("12px sans-serif");
+
+    useImperativeHandle(ref, () => ({
+      fit: () => chartRef.current?.timeScale().fitContent(),
+      latest: () => chartRef.current?.timeScale().scrollToRealTime(),
+    }));
+
+    useEffect(() => {
+      const el = host.current;
+      if (!el) return;
+      const chart = createChart(el, {
+        autoSize: true,
+        layout: {
+          background: { type: ColorType.Solid, color: "#0b0e14" },
+          textColor: "#93a0b4",
+          fontFamily: getComputedStyle(document.body).fontFamily,
+        },
+        grid: {
+          vertLines: { color: "#18202c" },
+          horzLines: { color: "#18202c" },
+        },
+        crosshair: { mode: CrosshairMode.Normal },
+        rightPriceScale: { borderColor: "#243044" },
+        timeScale: { borderColor: "#243044", timeVisible: true, secondsVisible: false },
+        localization: {
+          locale: "en-US",
+          timeFormatter: (time: Time) => {
+            const stamp = typeof time === "number" ? time : 0;
+            const date = new Date(stamp * 1000);
+            const hh = String(date.getUTCHours()).padStart(2, "0");
+            const mm = String(date.getUTCMinutes()).padStart(2, "0");
+            return `${date.toISOString().slice(5, 10)} ${hh}:${mm}`;
+          },
+        },
+      });
+      const series = chart.addSeries(CandlestickSeries, {
+        upColor: UP,
+        downColor: DOWN,
+        wickUpColor: UP,
+        wickDownColor: DOWN,
+        borderVisible: false,
+      });
+      const vwap = chart.addSeries(LineSeries, {
+        color: "#e0b15a",
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      const overlay = new ChartOverlay();
+      series.attachPrimitive(overlay);
+      const markers = createSeriesMarkers(series, []);
+      const pane = chart.panes()[0];
+      if (pane) {
+        createTextWatermark(pane, {
+          horzAlign: "center",
+          vertAlign: "center",
+          lines: [
+            {
+              text: "سِكّة",
+              color: "rgba(224,177,90,0.09)",
+              fontSize: 64,
+              fontFamily: "sans-serif",
+              fontStyle: "",
+            },
+          ],
+        });
+      }
+      chartRef.current = chart;
+      seriesRef.current = series;
+      vwapRef.current = vwap;
+      overlayRef.current = overlay;
+      markersRef.current = markers;
+      return () => {
+        chart.remove();
+        chartRef.current = null;
+        seriesRef.current = null;
+        vwapRef.current = null;
+        overlayRef.current = null;
+        markersRef.current = null;
+        linesRef.current = [];
+        fitted.current = "";
+        seen.current = [];
+      };
+    }, []);
+
+    useEffect(() => {
+      const apply = () => {
+        fontRef.current = `13px ${getComputedStyle(document.body).fontFamily}`;
+        chartRef.current?.applyOptions({ layout: { fontFamily: getComputedStyle(document.body).fontFamily } });
+      };
+      apply();
+      void document.fonts?.ready.then(apply);
+    }, [lang]);
+
+    useEffect(() => {
+      const series = seriesRef.current;
+      const chart = chartRef.current;
+      if (!series || !chart || !candles.length) return;
+      const bar = (candle: Candle) => ({
+        time: candle.time as UTCTimestamp,
+        open: candle.open,
+        high: candle.high,
+        low: candle.low,
+        close: candle.close,
+      });
+      const prev = seen.current;
+      const appended =
+        prev.length > 0 &&
+        candles.length === prev.length + 1 &&
+        candles[candles.length - 2]?.time === prev[prev.length - 1]?.time;
+      const replacedLast =
+        prev.length === candles.length &&
+        prev.length > 0 &&
+        candles[0]?.time === prev[0]?.time &&
+        candles[candles.length - 1]?.time === prev[prev.length - 1]?.time;
+      if ((appended || replacedLast) && fitted.current === timeframe) {
+        if (appended) series.update(bar(candles[candles.length - 2]));
+        series.update(bar(candles[candles.length - 1]));
+      } else {
+        series.setData(candles.map(bar));
+        if (fitted.current !== timeframe) {
+          const span = timeframe === "5m" ? 360 : timeframe === "15m" ? 220 : timeframe === "1H" ? 120 : 80;
+          const from = Math.max(0, candles.length - span);
+          chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 3 });
+          fitted.current = timeframe;
+        }
+      }
+      seen.current = candles;
+    }, [candles, timeframe]);
+
+    useEffect(() => {
+      const drawn = scene(analysis, layers, lang, {
+        breakout: t.breakout,
+        breakdown: t.breakdown,
+        rangeBox: t.rangeBox,
+        targetTag: t.targetTag,
+        sessions: t.sessions,
+      });
+      const times = new Set(candles.map((candle) => candle.time));
+      markersRef.current?.setMarkers(drawn.markers.filter((marker) => times.has(marker.time as number)));
+      vwapRef.current?.setData(
+        drawn.vwap
+          .filter((point) => utcDay(point.time) === analysis.day.date)
+          .map((point) => ({ time: point.time as UTCTimestamp, value: point.value })),
+      );
+      const series = seriesRef.current;
+      if (series) {
+        for (const line of linesRef.current) series.removePriceLine(line);
+        linesRef.current = drawn.lines.map((line) =>
+          series.createPriceLine({
+            price: line.price,
+            color: line.color,
+            title: line.title,
+            lineStyle: line.style,
+            lineWidth: line.width,
+            axisLabelVisible: true,
+          }),
+        );
+      }
+      overlayRef.current?.setModel(
+        drawn.shades,
+        drawn.bands,
+        candles.map((candle) => ({ time: candle.time })),
+        fontRef.current,
+      );
+    }, [analysis, layers, lang, t, candles]);
+
+    return <div ref={host} dir="ltr" className="h-full w-full" />;
+  }
+);
