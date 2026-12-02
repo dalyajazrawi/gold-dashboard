@@ -13,6 +13,7 @@ import {
   rawSwingsForClusters,
   sessionVwap,
 } from "./liquidity";
+import { buildSignals, signalJournal } from "./signals";
 import { readStructure } from "./structure";
 import { SESSION_DEFS, silverBulletsAround, startOfUtcDay, windowsAround } from "./time";
 import type { Analysis, Candle, MarketBundle, Orb, Timeframe } from "./types";
@@ -92,7 +93,17 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const clusters = equalClusters(rawSwingsForClusters(chart, pivot), Math.max((structure.atr || 1) * 0.22, 1.2));
   const boxes = buildBoxes(chart, structure.atr || 1, clusters);
   const dayStart = startOfUtcDay(nowSec);
+  const signals = buildSignals({
+    fine,
+    levels,
+    zones,
+    gaps,
+    events: structure.events,
+    nowSec,
+  });
   const journal = buildJournal({ events: structure.events, levels, boxes, dayStart });
+  journal.entries.push(...signalJournal(signals, dayStart));
+  journal.entries.sort((a, b) => a.time - b.time);
   const live = price ?? day.last ?? 0;
   const projection = price === null ? { path: [], mode: "flat" as const } : projectPath(levels, structure.trend, live);
   const nearest = price === null ? null : pickNearest(levels, structure.trend, live);
@@ -128,6 +139,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     journal: journal.entries,
     trendChanges: journal.trendChanges,
     targetsHit: journal.targetsHit,
+    signals,
     day,
     prevDay: prev,
     price,

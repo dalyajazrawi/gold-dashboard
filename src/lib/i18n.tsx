@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
-import type { JournalEntry, LiquidityLevel, SessionId, Trend } from "./market/types";
+import type { JournalEntry, LiquidityLevel, SessionId, Signal, Trend } from "./market/types";
 import type { LayerKey } from "./layers";
 
 export type Lang = "ar" | "en";
@@ -42,6 +42,21 @@ type Copy = {
   fit: string;
   latest: string;
   targets: string;
+  signals: string;
+  signalsTitle: string;
+  emptySignals: string;
+  signalRule: string;
+  buy: string;
+  sell: string;
+  entry: string;
+  stop: string;
+  tp: string;
+  statusActive: string;
+  statusTarget: string;
+  statusStopped: string;
+  statusUnclear: string;
+  stoppedLater: string;
+  noTargetSlot: string;
   clock: string;
   today: string;
   log: string;
@@ -156,10 +171,26 @@ const ar: Copy = {
     bullet: "نوافذ سيلفر بولت",
     liquidity: "السيولة المستهدفة",
     boxes: "صناديق السيولة",
+    signals: "إشارات الدخول",
   },
   fit: "ملاءمة الرسم",
   latest: "آخر سعر",
   targets: "الأهداف",
+  signals: "الإشارات",
+  signalsTitle: "إشارات الافتتاح",
+  emptySignals: "لا إشارات افتتاح في الشموع المحمّلة. لا نعرض صفقة بلا هدف سيولة حقيقي.",
+  signalRule: "الدخول هو إغلاق الشمعة. الوقف هو الجهة المقابلة لنطاق الافتتاح، أو ذيل السحب، أو حد المنطقة. الأهداف أقرب سيولة في اتجاه الصفقة كانت قائمة قبل الدخول. إن لم يوجد هدف ثالث يبقى فارغًا.",
+  buy: "شراء",
+  sell: "بيع",
+  entry: "دخول",
+  stop: "وقف",
+  tp: "هدف",
+  statusActive: "نشطة",
+  statusTarget: "تحقق هدف",
+  statusStopped: "ضرب الوقف",
+  statusUnclear: "غير محسومة",
+  stoppedLater: "ثم وصل السعر إلى الوقف",
+  noTargetSlot: "لا هدف",
   clock: "الجلسات",
   today: "اليوم",
   log: "السجل",
@@ -173,7 +204,7 @@ const ar: Copy = {
   hit: "تحقق",
   emptyTargets: "لا مستويات سيولة مفتوحة داخل الشموع المحمّلة.",
   clockTitle: "ساعة الجلسات",
-  clockNote: "آسيا من 00:00 إلى 08:00 UTC. أوروبا بتوقيت لندن من 08:00 إلى 16:30. صباح أمريكا من 09:30 إلى 13:00 بتوقيت نيويورك، ومساؤها من 13:00 إلى 17:00. التوقيت الصيفي محسوب. الساعات تحت الساعة هي توقيت اليوم العالمي.",
+  clockNote: "الساعة بتوقيت ميشيغان (أمريكا/ديترويت)، والتوقيت الصيفي يُحسب وحده. آسيا 09:00–17:00 طوكيو. أوروبا 08:00–16:30 لندن. صباح نيويورك 09:30–13:00 نيويورك، ومساؤها 13:00–17:00. الأرقام تحت الساعة هي توقيت ميشيغان.",
   between: "بين الجلسات",
   endsIn: "تنتهي بعد",
   startsIn: "تبدأ بعد",
@@ -190,7 +221,7 @@ const ar: Copy = {
   discount: "خصم 25%",
   rangeHigh: "قمة النطاق",
   rangeLow: "قاع النطاق",
-  developing: "حتى الآن، بتوقيت UTC",
+  developing: "حتى الآن. مدى اليوم يبدأ 00:00 UTC، وكل ساعة على الشاشة بتوقيت ميشيغان.",
   noDay: "لا شموع من بداية اليوم، لذلك لا نعرض افتتاحًا أو مدى.",
   noRange: "النطاق السعري غير متاح بعد.",
   vwapEqual: "حجم التداول غير كافٍ، فخط VWAP هنا متوسط سعري متساوٍ.",
@@ -199,7 +230,7 @@ const ar: Copy = {
   targetStat: "أهداف تحققت",
   breakStat: "كسور الصناديق",
   emptyLog: "لا أحداث اليوم ضمن هذه القواعد.",
-  logRule: "تغيّر الاتجاه يُسجل عند انقلاب الترند. الهدف يُسجل عندما تلمس الشمعة مستوى كان قائمًا قبل اللمسة. الكسر يُسجل عند إغلاق خارج صندوق سيولة.",
+  logRule: "تغيّر الاتجاه يُسجل عند انقلاب الترند. الهدف يُسجل عندما تلمس الشمعة مستوى كان قائمًا قبل اللمسة. الكسر يُسجل عند إغلاق خارج صندوق سيولة. الإشارة تُسجل عند افتتاح آسيا أو لندن أو نيويورك.",
   pathTitle: "مسار السعر",
   pathCaption: "مسار مرسوم نحو أقرب سيولة في اتجاه الترند الحالي. إسقاط تعليمي، ليس توقعًا مؤكدًا.",
   pathFlat: "لا اتجاه واضح. أقرب سيولة على الجانبين فقط.",
@@ -218,13 +249,13 @@ const ar: Copy = {
     "الهيكل من قمم وقيعان مؤكدة، والكسر يُحتسب عند إغلاق الشمعة لا عند الذيل.",
     "تغيّر الاتجاه (CHoCH) هو كسر عكس الترند. استمرار الترند (BOS) كسر في اتجاهه.",
     "الفجوة بين ظل الشمعة الأولى وظل الثالثة. إذا أغلق السعر خلفها تصبح فجوة معكوسة.",
-    "اليوم يبدأ 00:00 UTC. قمة أمس وقاعه لا يُعرضان إلا إذا غطت الشموع ذلك اليوم كاملًا.",
-    "نطاق الافتتاح هو أول 15 دقيقة من الجلسة. سيلفر بولت ساعات نيويورك 03:00 و10:00 و14:00.",
+    "اليوم السعري يبدأ 00:00 UTC. قمة أمس وقاعه لا يُعرضان إلا إذا غطت الشموع ذلك اليوم كاملًا. الساعات المعروضة بتوقيت ميشيغان.",
+    "الإشارة خلال 90 دقيقة من افتتاح آسيا أو لندن أو نيويورك: كسر أول 15 دقيقة، أو سحب سيولة ثم إغلاق عائد، أو إعادة اختبار طلب أو فجوة مع الترند. الأهداف سيولة كانت قائمة قبل الدخول. إذا لمست شمعة واحدة الوقف والهدف معًا فالنتيجة غير محسومة.",
   ],
   updated: "آخر تحديث",
   lastCandle: "آخر شمعة",
   tf: { "5m": "5 د", "15m": "15 د", "1H": "1 س", "4H": "4 س" },
-  utc: "UTC",
+  utc: "ميشيغان",
   riyadh: "الرياض",
   live: "مباشر",
   delayed: "الشمعة متأخرة",
@@ -280,10 +311,26 @@ const en: Copy = {
     bullet: "Silver Bullet windows",
     liquidity: "Targeted liquidity",
     boxes: "Liquidity boxes",
+    signals: "Entry signals",
   },
   fit: "Fit chart",
   latest: "Latest price",
   targets: "Targets",
+  signals: "Signals",
+  signalsTitle: "Opening signals",
+  emptySignals: "No opening signals in the loaded candles. A trade is not shown without a real liquidity target.",
+  signalRule: "Entry is the candle close. The stop is the far side of the opening range, the sweep wick, or the zone edge. Targets are the nearest liquidity that already existed before entry. A missing third target stays blank.",
+  buy: "Buy",
+  sell: "Sell",
+  entry: "Entry",
+  stop: "Stop",
+  tp: "Target",
+  statusActive: "Active",
+  statusTarget: "Target hit",
+  statusStopped: "Stopped",
+  statusUnclear: "Unclear",
+  stoppedLater: "Price later reached the stop",
+  noTargetSlot: "No target",
   clock: "Sessions",
   today: "Today",
   log: "Log",
@@ -297,7 +344,7 @@ const en: Copy = {
   hit: "Hit",
   emptyTargets: "No open liquidity levels inside the loaded candles.",
   clockTitle: "Session clock",
-  clockNote: "Asia is 00:00–08:00 UTC. Europe is 08:00–16:30 London. US morning is 09:30–13:00 New York, and US evening is 13:00–17:00. Daylight saving is included. The hours under the clock are today's UTC times.",
+  clockNote: "The clock is Michigan time (America/Detroit), and daylight saving is applied automatically. Asia is 09:00–17:00 Tokyo. Europe is 08:00–16:30 London. New York morning is 09:30–13:00 New York, and the evening is 13:00–17:00. The hours under the clock are Michigan time.",
   between: "Between sessions",
   endsIn: "Ends in",
   startsIn: "Starts in",
@@ -314,7 +361,7 @@ const en: Copy = {
   discount: "Discount 25%",
   rangeHigh: "Range high",
   rangeLow: "Range low",
-  developing: "So far, UTC",
+  developing: "So far. The daily range starts at 00:00 UTC, and every clock on screen is Michigan time.",
   noDay: "No candles from the start of today, so open and range stay blank.",
   noRange: "The dealing range is not available yet.",
   vwapEqual: "Volume is missing, so this VWAP is an equal-weight typical price.",
@@ -323,7 +370,7 @@ const en: Copy = {
   targetStat: "Targets hit",
   breakStat: "Box breaks",
   emptyLog: "No events today under these rules.",
-  logRule: "A trend change is recorded when direction flips. A target is recorded when a candle trades a level that already existed. A break is a close outside a liquidity box.",
+  logRule: "A trend change is recorded when direction flips. A target is recorded when a candle trades a level that already existed. A break is a close outside a liquidity box. A signal is recorded at the Asia, London, or New York open.",
   pathTitle: "Price path",
   pathCaption: "A path drawn toward the nearest liquidity in the current trend. An educational projection, not a forecast.",
   pathFlat: "No clear trend. Only the nearest liquidity on each side.",
@@ -342,13 +389,13 @@ const en: Copy = {
     "Structure uses confirmed swing highs and lows. A break counts on the candle close, not the wick.",
     "CHoCH is a break against the trend. BOS is a break with the trend.",
     "A gap is space between the first candle's wick and the third. A close through it turns it into an inverse gap.",
-    "The day starts at 00:00 UTC. Prior-day high and low appear only when candles cover that whole day.",
-    "The opening range is the first 15 minutes of a session. Silver Bullet windows are 03:00, 10:00 and 14:00 New York.",
+    "The price day starts at 00:00 UTC. Prior-day high and low appear only when candles cover that whole day. Clocks on screen are Michigan time.",
+    "A signal can form in the 90 minutes after the Asia, London, or New York open: a break of the first 15 minutes, a liquidity sweep that closes back, or a demand/gap retest with the trend. Targets are liquidity that existed before entry. If one candle touches the stop and a target, the result stays unclear.",
   ],
   updated: "Updated",
   lastCandle: "Last candle",
   tf: { "5m": "5m", "15m": "15m", "1H": "1H", "4H": "4H" },
-  utc: "UTC",
+  utc: "Michigan",
   riyadh: "Riyadh",
   live: "Live",
   delayed: "Candle is late",
@@ -499,8 +546,76 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
   }
 }
 
+export function signalReason(signal: Pick<Signal, "kind" | "direction" | "session" | "trend" | "retest">, lang: Lang): string {
+  const session = copy[lang].sessions[signal.session];
+  const trend =
+    signal.trend === "up"
+      ? lang === "ar"
+        ? "والترند صاعد"
+        : "with the trend up"
+      : signal.trend === "down"
+        ? lang === "ar"
+          ? "والترند هابط"
+          : "with the trend down"
+        : lang === "ar"
+          ? "والترند محايد"
+          : "with no clear trend";
+  if (signal.kind === "orb") {
+    return lang === "ar"
+      ? `كسر نطاق افتتاح ${session} ${signal.direction === "buy" ? "للأعلى" : "للأسفل"}، ${trend}`
+      : `${session} opening-range breakout ${signal.direction === "buy" ? "up" : "down"}, ${trend}`;
+  }
+  if (signal.kind === "sweep") {
+    if (lang === "ar") {
+      return signal.direction === "buy"
+        ? `سحب سيولة بيعية عند افتتاح ${session} ثم إغلاق فوقها، ${trend}`
+        : `سحب سيولة شرائية عند افتتاح ${session} ثم إغلاق تحتها، ${trend}`;
+    }
+    return signal.direction === "buy"
+      ? `Sell-side sweep at the ${session} open, then a close back above, ${trend}`
+      : `Buy-side sweep at the ${session} open, then a close back below, ${trend}`;
+  }
+  const source =
+    signal.retest === "fvg"
+      ? lang === "ar"
+        ? "فجوة سعرية"
+        : "fair value gap"
+      : signal.retest === "demand"
+        ? lang === "ar"
+          ? "منطقة طلب"
+          : "demand zone"
+        : lang === "ar"
+          ? "منطقة عرض"
+          : "supply zone";
+  return lang === "ar"
+    ? `إعادة اختبار ${source} عند افتتاح ${session}، ${trend}`
+    : `Retest of a ${source} at the ${session} open, ${trend}`;
+}
+
 export function journalText(entry: JournalEntry, lang: Lang): string {
   const t = copy[lang];
+  if (entry.kind === "signal" && entry.signalKind && entry.session) {
+    const session = t.sessions[entry.session];
+    const side = entry.direction === "up" ? t.buy : t.sell;
+    const kind =
+      entry.signalKind === "orb"
+        ? lang === "ar"
+          ? "كسر نطاق الافتتاح"
+          : "opening-range breakout"
+        : entry.signalKind === "sweep"
+          ? lang === "ar"
+            ? "سحب سيولة"
+            : "liquidity sweep"
+          : lang === "ar"
+            ? "إعادة اختبار"
+            : "retest";
+    return `${side} · ${session} · ${kind}`;
+  }
+  if (entry.kind === "signalExit") {
+    if (entry.signalStatus === "target") return lang === "ar" ? "إشارة: تحقق هدف" : "Signal: target hit";
+    if (entry.signalStatus === "stopped") return lang === "ar" ? "إشارة: ضرب الوقف" : "Signal: stopped";
+    return lang === "ar" ? "إشارة: النتيجة غير محسومة" : "Signal: result unclear";
+  }
   if (entry.kind === "trend") {
     const direction = entry.direction === "up" ? t.trend.up : t.trend.down;
     return lang === "ar" ? `تغيّر الاتجاه: ${direction}` : `Trend change: ${direction}`;

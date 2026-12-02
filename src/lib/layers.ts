@@ -9,6 +9,7 @@ export const LAYER_KEYS = [
   "bullet",
   "liquidity",
   "boxes",
+  "signals",
 ] as const;
 
 export type LayerKey = (typeof LAYER_KEYS)[number];
@@ -26,6 +27,7 @@ export const DEFAULT_LAYERS: Layers = {
   bullet: true,
   liquidity: true,
   boxes: true,
+  signals: true,
 };
 
 export function layersAll(on: boolean): Layers {
@@ -40,5 +42,6 @@ export function layersAll(on: boolean): Layers {
     bullet: on,
     liquidity: on,
     boxes: on,
+    signals: on,
   };
 }

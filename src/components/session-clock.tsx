@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDuration, formatWindow } from "@/lib/format";
+import { formatDuration, formatWindow, michiganMinute } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
 import { clockFace } from "@/lib/market/time";
@@ -25,27 +25,39 @@ function polar(cx: number, cy: number, radius: number, minute: number) {
   return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
 }
 
-function arc(window: SessionWindow, radius: number) {
-  const start = new Date(window.start * 1000);
-  const end = new Date(window.end * 1000);
-  const startMin = start.getUTCHours() * 60 + start.getUTCMinutes();
-  let endMin = end.getUTCHours() * 60 + end.getUTCMinutes();
-  if (endMin <= startMin) endMin += 1440;
-  const span = Math.min(endMin, 1440) - startMin;
-  if (span <= 0) return "";
+function arcPath(startMin: number, endMin: number, radius: number) {
+  const span = endMin - startMin;
+  if (span < 0.4) return "";
   const a = polar(110, 110, radius, startMin);
-  const b = polar(110, 110, radius, Math.min(endMin, 1439.5));
+  const b = polar(110, 110, radius, Math.min(endMin, 1439.2));
   const large = span > 720 ? 1 : 0;
   return `M ${a.x} ${a.y} A ${radius} ${radius} 0 ${large} 1 ${b.x} ${b.y}`;
+}
+
+function arcSegments(window: SessionWindow, radius: number) {
+  const start = michiganMinute(window.start * 1000);
+  const duration = (window.end - window.start) / 60;
+  const paths: string[] = [];
+  let cursor = start;
+  let left = duration;
+  while (left > 0.4) {
+    const room = 1440 - (cursor % 1440);
+    const span = Math.min(left, room);
+    const from = cursor % 1440;
+    const path = arcPath(from, from + span >= 1440 ? 1439.2 : from + span, radius);
+    if (path) paths.push(path);
+    cursor += span;
+    left -= span;
+  }
+  return paths;
 }
 
 export function SessionClock() {
   const { t } = useI18n();
   const now = useNow(1000);
-  const face = clockFace(Math.floor(now / 1000));
-  const minute = new Date(now).getUTCHours() * 60 + new Date(now).getUTCMinutes() + new Date(now).getUTCSeconds() / 60;
-  const hand = polar(110, 110, 96, minute);
   if (!now) return null;
+  const face = clockFace(Math.floor(now / 1000));
+  const hand = polar(110, 110, 96, michiganMinute(now));
   const activeIds = new Set(face.active.map((window) => window.id));
   const primary = face.primary ? t.sessions[face.primary.id] : t.between;
   const countdownSession = t.sessions[face.countdownSession];
@@ -61,17 +73,19 @@ export function SessionClock() {
           {(["asia", "europe", "usMorning", "usEvening"] as SessionId[]).map((id) =>
             face.windows
               .filter((window) => window.id === id)
-              .map((window) => (
-                <path
-                  key={`${id}-${window.start}`}
-                  d={arc(window, RADIUS[id])}
-                  fill="none"
-                  stroke={COLOR[id]}
-                  strokeWidth={activeIds.has(id) ? 9 : 7}
-                  strokeLinecap="round"
-                  opacity={activeIds.has(id) ? 1 : 0.28}
-                />
-              )),
+              .flatMap((window) =>
+                arcSegments(window, RADIUS[id]).map((path, index) => (
+                  <path
+                    key={`${id}-${window.start}-${index}`}
+                    d={path}
+                    fill="none"
+                    stroke={COLOR[id]}
+                    strokeWidth={activeIds.has(id) ? 9 : 7}
+                    strokeLinecap="round"
+                    opacity={activeIds.has(id) ? 1 : 0.28}
+                  />
+                )),
+              ),
           )}
           {[0, 6, 12, 18].map((hour) => {
             const point = polar(110, 110, 104, hour * 60);

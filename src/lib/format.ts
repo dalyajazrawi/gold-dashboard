@@ -17,12 +17,46 @@ export function formatPct(value: number): string {
   return `${body}%`;
 }
 
-export function formatUtc(timeSec: number, withDate = false): string {
-  const date = new Date(timeSec * 1000);
-  const hh = String(date.getUTCHours()).padStart(2, "0");
-  const mm = String(date.getUTCMinutes()).padStart(2, "0");
-  if (!withDate) return `${hh}:${mm}`;
-  return `${date.toISOString().slice(0, 10)} ${hh}:${mm}`;
+export const MICHIGAN = "America/Detroit";
+
+function michiganParts(ms: number) {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: MICHIGAN,
+    hour12: false,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const map: Record<string, string> = {};
+  for (const part of dtf.formatToParts(new Date(ms))) {
+    if (part.type !== "literal") map[part.type] = part.value;
+  }
+  let hour = Number(map.hour);
+  if (hour === 24) hour = 0;
+  return {
+    year: map.year,
+    month: map.month,
+    day: map.day,
+    hour,
+    minute: Number(map.minute),
+    second: Number(map.second),
+  };
+}
+
+export function formatMichigan(timeSec: number, withDate = false): string {
+  const parts = michiganParts(timeSec * 1000);
+  const clock = `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}`;
+  if (!withDate) return clock;
+  return `${parts.year}-${parts.month}-${parts.day} ${clock}`;
+}
+
+export function michiganMinute(ms: number): number {
+  const parts = michiganParts(ms);
+  return parts.hour * 60 + parts.minute + parts.second / 60;
 }
 
 export function formatWhen(ms: number, timeZone: string): string {
@@ -46,5 +80,5 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatWindow(startSec: number, endSec: number): string {
-  return `${formatUtc(startSec)}–${formatUtc(endSec)}`;
+  return `${formatMichigan(startSec)}–${formatMichigan(endSec)}`;
 }

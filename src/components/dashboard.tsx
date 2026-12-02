@@ -9,6 +9,7 @@ import {
   Route,
   ScrollText,
   Target,
+  Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChartView, type ChartHandle } from "@/components/chart-view";
@@ -18,6 +19,7 @@ import {
   LogPanel,
   NewsPanel,
   PathMap,
+  SignalsPanel,
   SignedChange,
   TargetsTable,
   TodayPanel,
@@ -25,7 +27,7 @@ import {
 import { SessionClock } from "@/components/session-clock";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { formatPrice, formatUtc, formatWhen } from "@/lib/format";
+import { formatMichigan, formatPrice } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { I18nProvider, levelReason, useI18n } from "@/lib/i18n";
 import { DEFAULT_LAYERS, type Layers } from "@/lib/layers";
@@ -165,6 +167,7 @@ function Desk() {
             <div>
               <h1 className="text-lg font-semibold leading-none">{t.brand}</h1>
               <p className="mt-1 text-xs text-muted-foreground">{t.tagline}</p>
+              <p className="text-[11px] text-primary">{t.utc}</p>
             </div>
           </div>
           <div className="flex rounded-full border border-border p-0.5" role="group" aria-label={lang === "ar" ? "اللغة" : "Language"}>
@@ -218,7 +221,7 @@ function Desk() {
                 ) : null}
                 {analysis.lastChange ? (
                   <p className="mt-3 text-xs text-muted-foreground">
-                    {t.since} <span dir="ltr" className="tabular-nums">{formatUtc(analysis.lastChange.time, true)}</span> UTC
+                    {t.since} <span dir="ltr" className="tabular-nums">{formatMichigan(analysis.lastChange.time, true)}</span> {t.utc}
                   </p>
                 ) : null}
               </article>
@@ -240,7 +243,7 @@ function Desk() {
                   {analysis.priceTime ? (
                     <>
                       {" · "}
-                      {t.lastCandle} <span dir="ltr" className="tabular-nums">{formatUtc(analysis.priceTime, true)}</span>
+                      {t.lastCandle} <span dir="ltr" className="tabular-nums">{formatMichigan(analysis.priceTime, true)}</span> {t.utc}
                     </>
                   ) : null}
                 </p>
@@ -334,6 +337,7 @@ function Desk() {
                   </div>
                 </div>
                 <div className="flex gap-2 overflow-x-auto px-3 py-2 lg:hidden">
+                  <Chip onClick={() => jump("signals")}>{t.signals}</Chip>
                   <Chip onClick={() => jump("targets")}>{t.targets}</Chip>
                   <Chip onClick={() => jump("sessions")}>{t.clock}</Chip>
                   <Chip onClick={() => jump("today")}>{t.today}</Chip>
@@ -349,6 +353,9 @@ function Desk() {
                 </div>
               </div>
               <div className="hidden flex-col gap-2 lg:flex">
+                <RailButton label={t.signals} onClick={() => jump("signals")}>
+                  <Zap />
+                </RailButton>
                 <RailButton label={t.targets} onClick={() => jump("targets")}>
                   <Target />
                 </RailButton>
@@ -372,10 +379,11 @@ function Desk() {
 
             <p className="text-xs text-muted-foreground">
               {t.updated}{" "}
-              <span dir="ltr" className="tabular-nums">{formatWhen(bundle.fetchedAt, "UTC")}</span> UTC
+              <span dir="ltr" className="tabular-nums">{formatMichigan(bundle.fetchedAt / 1000, true)}</span> {t.utc}
               {analysis.vwapMode === "equal" && layers.vwap ? ` · ${t.vwapEqual}` : ""}
             </p>
 
+            <SignalsPanel analysis={analysis} />
             <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">
               <TargetsTable analysis={analysis} />
               <div className="grid gap-3">

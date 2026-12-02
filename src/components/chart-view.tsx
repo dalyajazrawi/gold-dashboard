@@ -6,6 +6,7 @@ import {
   CrosshairMode,
   LineSeries,
   LineStyle,
+  TickMarkType,
   createChart,
   createSeriesMarkers,
   createTextWatermark,
@@ -18,6 +19,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { formatMichigan } from "@/lib/format";
 import { useI18n, levelShort } from "@/lib/i18n";
 import type { Layers } from "@/lib/layers";
 import type { Analysis, Candle } from "@/lib/market/types";
@@ -45,6 +47,11 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
   rangeBox: string;
   targetTag: string;
   sessions: Record<string, string>;
+  buy: string;
+  sell: string;
+  entry: string;
+  stop: string;
+  tp: string;
 }) {
   const shades: Shade[] = [];
   const bands: Band[] = [];
@@ -171,6 +178,27 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
     }
   }
   const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2 }[] = [];
+  if (layers.signals) {
+    for (const signal of analysis.signals.slice(0, 6)) {
+      markers.push({
+        time: signal.time as UTCTimestamp,
+        position: signal.direction === "buy" ? "belowBar" : "aboveBar",
+        color: signal.direction === "buy" ? UP : DOWN,
+        shape: signal.direction === "buy" ? "arrowUp" : "arrowDown",
+        text: signal.direction === "buy" ? labels.buy : labels.sell,
+      });
+    }
+    const lined = analysis.signals.find((signal) => signal.status === "active") ?? analysis.signals[0];
+    if (lined && price !== null) {
+      const addLine = (value: number, title: string, color: string, style: LineStyle, width: 1 | 2) => {
+        if (!nearPrice(price, value, value)) return;
+        lines.push({ price: value, color, title, style, width });
+      };
+      addLine(lined.entry, labels.entry, "#e0b15a", LineStyle.Solid, 2);
+      addLine(lined.stop, labels.stop, "#ff8b7a", LineStyle.Dashed, 1);
+      lined.targets.forEach((target, index) => addLine(target.price, `${labels.tp} ${index + 1}`, "#3dbe86", LineStyle.Dotted, 1));
+    }
+  }
   if (layers.liquidity) {
     for (const level of analysis.chartLevels) {
       if (price !== null && !nearPrice(price, level.price, level.price)) continue;
@@ -243,15 +271,20 @@ export const ChartView = forwardRef<
         },
         crosshair: { mode: CrosshairMode.Normal },
         rightPriceScale: { borderColor: "#243044" },
-        timeScale: { borderColor: "#243044", timeVisible: true, secondsVisible: false },
         localization: {
           locale: "en-US",
-          timeFormatter: (time: Time) => {
-            const stamp = typeof time === "number" ? time : 0;
-            const date = new Date(stamp * 1000);
-            const hh = String(date.getUTCHours()).padStart(2, "0");
-            const mm = String(date.getUTCMinutes()).padStart(2, "0");
-            return `${date.toISOString().slice(5, 10)} ${hh}:${mm}`;
+          timeFormatter: (time: Time) => (typeof time === "number" ? `${formatMichigan(time, true)} ET` : ""),
+        },
+        timeScale: {
+          borderColor: "#243044",
+          timeVisible: true,
+          secondsVisible: false,
+          tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) => {
+            if (typeof time !== "number") return null;
+            if (tickMarkType === TickMarkType.Time || tickMarkType === TickMarkType.TimeWithSeconds) {
+              return formatMichigan(time);
+            }
+            return formatMichigan(time, true).slice(5, 10);
           },
         },
       });
@@ -358,9 +391,23 @@ export const ChartView = forwardRef<
         rangeBox: t.rangeBox,
         targetTag: t.targetTag,
         sessions: t.sessions,
+        buy: t.buy,
+        sell: t.sell,
+        entry: t.entry,
+        stop: t.stop,
+        tp: t.tp,
       });
-      const times = new Set(candles.map((candle) => candle.time));
-      markersRef.current?.setMarkers(drawn.markers.filter((marker) => times.has(marker.time as number)));
+      const times = candles.map((candle) => candle.time);
+      const timeSet = new Set(times);
+      markersRef.current?.setMarkers(
+        drawn.markers.flatMap((marker) => {
+          const stamp = marker.time as number;
+          if (timeSet.has(stamp)) return [marker];
+          const host = [...times].reverse().find((time) => time <= stamp);
+          if (host === undefined) return [];
+          return [{ ...marker, time: host as UTCTimestamp }];
+        }),
+      );
       vwapRef.current?.setData(
         drawn.vwap
           .filter((point) => utcDay(point.time) === analysis.day.date)

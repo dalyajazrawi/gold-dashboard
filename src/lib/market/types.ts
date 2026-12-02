@@ -125,13 +125,41 @@ export type LiqBox = {
   reason: "range" | "equalHighs" | "equalLows";
 };
 
+export type SignalKind = "orb" | "sweep" | "retest";
+export type SignalStatus = "active" | "target" | "stopped" | "unclear";
+
+export type SignalTarget = {
+  price: number;
+  kind: LiqKind;
+  session?: SessionId;
+};
+
+export type Signal = {
+  id: string;
+  session: SessionId;
+  direction: "buy" | "sell";
+  kind: SignalKind;
+  time: number;
+  entry: number;
+  stop: number;
+  targets: SignalTarget[];
+  tpHit: number;
+  status: SignalStatus;
+  trend: Trend;
+  exitTime?: number;
+  stoppedLater: boolean;
+  retest?: "demand" | "supply" | "fvg";
+};
+
 export type JournalEntry = {
   time: number;
-  kind: "trend" | "target" | "break";
+  kind: "trend" | "target" | "break" | "signal" | "signalExit";
   direction: "up" | "down";
   price?: number;
   levelKind?: LiqKind;
   session?: SessionId;
+  signalKind?: SignalKind;
+  signalStatus?: SignalStatus;
 };
 
 export type DayStats = {
@@ -187,6 +215,7 @@ export type Analysis = {
   journal: JournalEntry[];
   trendChanges: number;
   targetsHit: number;
+  signals: Signal[];
   day: DayStats;
   prevDay: PrevDay | null;
   price: number | null;

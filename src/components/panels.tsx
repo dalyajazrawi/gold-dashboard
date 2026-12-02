@@ -4,8 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
-import { formatPct, formatPrice, formatSigned, formatUtc, formatWhen } from "@/lib/format";
-import { journalText, levelReason, useI18n } from "@/lib/i18n";
+import { formatMichigan, formatPct, formatPrice, formatSigned } from "@/lib/format";
+import { journalText, levelReason, signalReason, useI18n } from "@/lib/i18n";
 import { LAYER_KEYS, layersAll, type Layers } from "@/lib/layers";
 import type { Analysis } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
@@ -74,7 +74,7 @@ export function TodayPanel({ analysis }: { analysis: Analysis }) {
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-base font-semibold">{t.todayTitle}</h2>
         <span dir="ltr" className="text-xs text-muted-foreground">
-          {analysis.day.date} UTC
+          {analysis.day.date}
         </span>
       </div>
       <p className="mt-2 text-sm">
@@ -131,7 +131,7 @@ export function LogPanel({ analysis }: { analysis: Analysis }) {
         <ol className="mt-3 max-h-80 space-y-2 overflow-y-auto">
           {analysis.journal.map((entry, index) => (
             <li key={`${entry.time}-${entry.kind}-${index}`} className="flex items-start gap-3 rounded-2xl bg-background px-3 py-2">
-              <Num className="mt-0.5 shrink-0 text-xs text-primary">{formatUtc(entry.time)}</Num>
+              <Num className="mt-0.5 shrink-0 text-xs text-primary">{formatMichigan(entry.time)}</Num>
               <div className="min-w-0">
                 <p className="text-sm">{journalText(entry, lang)}</p>
                 {entry.price !== undefined ? (
@@ -222,10 +222,9 @@ export function NewsPanel({
                   <Badge variant="secondary">{passed ? t.past : t.upcoming}</Badge>
                   <span className="text-sm font-medium">{event.title}</span>
                 </div>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <Num>{formatWhen(event.time, "UTC")} UTC</Num>
+                <div className="mt-2 text-xs text-muted-foreground">
                   <Num>
-                    {formatWhen(event.time, "Asia/Riyadh")} {t.riyadh}
+                    {formatMichigan(event.time / 1000, true)} {t.utc}
                   </Num>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-4 text-sm">
@@ -291,6 +290,63 @@ export function LayersForm({
       </ul>
       {vwapEqual && layers.vwap ? <p className="text-xs leading-5 text-muted-foreground">{t.vwapEqual}</p> : null}
     </div>
+  );
+}
+
+function signalStatusLabel(status: Analysis["signals"][number]["status"], t: ReturnType<typeof useI18n>["t"]) {
+  if (status === "active") return t.statusActive;
+  if (status === "target") return t.statusTarget;
+  if (status === "stopped") return t.statusStopped;
+  return t.statusUnclear;
+}
+
+export function SignalsPanel({ analysis }: { analysis: Analysis }) {
+  const { t, lang } = useI18n();
+  const rows = analysis.signals.slice(0, 8);
+  return (
+    <section id="signals" className="rounded-3xl border border-border bg-card p-4">
+      <h2 className="text-base font-semibold">{t.signalsTitle}</h2>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t.signalRule}</p>
+      {rows.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">{t.emptySignals}</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {rows.map((signal) => (
+            <li key={signal.id} className="rounded-2xl bg-background px-3 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={signal.direction === "buy" ? "secondary" : "destructive"}>
+                  {signal.direction === "buy" ? t.buy : t.sell}
+                </Badge>
+                <Badge variant="outline">{signalStatusLabel(signal.status, t)}</Badge>
+                <span className="text-sm font-medium">{t.sessions[signal.session]}</span>
+                <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
+              </div>
+              <p className="mt-2 text-sm">{signalReason(signal, lang)}</p>
+              <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {[
+                  [t.entry, signal.entry],
+                  [t.stop, signal.stop],
+                  [t.tp + " 1", signal.targets[0]?.price],
+                  [t.tp + " 2", signal.targets[1]?.price],
+                  [t.tp + " 3", signal.targets[2]?.price],
+                ].map(([label, value], index) => (
+                  <div key={String(label)} className="rounded-xl bg-card px-2 py-2">
+                    <dt className="text-xs text-muted-foreground">
+                      {label}
+                      {index >= 2 && signal.tpHit >= index - 1 ? ` · ${t.hit}` : ""}
+                    </dt>
+                    <dd className="mt-1 text-sm font-semibold">
+                      <Num>{value === undefined ? t.noTargetSlot : formatPrice(value as number)}</Num>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
