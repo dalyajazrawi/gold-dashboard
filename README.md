@@ -20,4 +20,17 @@ npm test
 npm run lint
 ```
 
-No API key is required.
+No API key is required. There are no environment variables.
+
+## Stay online
+
+A temporary Cloudflare quick tunnel stops when the machine running it goes idle, and the address changes every time it starts. A permanent address needs an always-on host.
+
+Vercel cannot import an Origin repository. Connect a copy on GitHub, GitLab, or Bitbucket:
+
+1. Create an empty GitHub repository and push this project to it.
+2. Sign in at [vercel.com](https://vercel.com) with that same Git host.
+3. Add a project, import the repository, and leave the framework as Next.js.
+4. Add no environment variables. Deploy.
+
+The site then stays on `https://<project>.vercel.app` without this session. The news route is a normal server fetch of the public Forex Factory week feed. Candles are not an OANDA account: each request opens a short TradingView WebSocket for `OANDA:XAUUSD` and closes it. Both run in a Node.js function (60 second limit). If TradingView refuses the host's address, the screen shows an error and does not invent a price.

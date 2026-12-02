@@ -1,6 +1,10 @@
 import { FeedError, loadNews } from "@/lib/feed";
+import { connection } from "next/server";
+
+export const maxDuration = 60;
 
 export async function GET() {
+  await connection();
   try {
     const events = await loadNews();
     return Response.json({ events }, { headers: { "cache-control": "no-store" } });
