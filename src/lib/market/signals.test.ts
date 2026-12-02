@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatMichigan } from "../format";
-import { buildSignals, chartSignal, chooseStop, entryOnChart, selectTargets, stopOnChart, targetOnChart } from "./signals";
+import { buildSignals, chartSignal, chooseStop, entryOnChart, selectTargets, stopOnChart, targetOnChart, tooLate } from "./signals";
 import type { Candle, LiquidityLevel, Signal } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
@@ -90,86 +90,170 @@ test("missing liquidity falls back to the R multiple", () => {
   );
 });
 
-test("an opening-range close becomes a buy and keeps a wide stop", () => {
-  const candles = [
-    candle(asia, 3628, 3632, 3624, 3630),
-    candle(asia + 300, 3630, 3636, 3626, 3634),
-    candle(asia + 600, 3634, 3635, 3628, 3632),
-    candle(asia + 900, 3636, 3652, 3634, 3648),
-  ];
-  const signals = buildSignals({
-    fine: candles,
+test("an entry is late once price has already covered the reversal", () => {
+  assert.equal(
+    tooLate({ direction: "buy", entry: 3628, extreme: 3620, tp1: 3636, atr: 12, equilibrium: 3640 }),
+    true,
+  );
+  assert.equal(
+    tooLate({ direction: "buy", entry: 3622, extreme: 3620, tp1: 3636, atr: 12, equilibrium: 3640 }),
+    false,
+  );
+  assert.equal(
+    tooLate({ direction: "buy", entry: 3624, extreme: 3620, tp1: 3640, atr: 3, equilibrium: null }),
+    true,
+  );
+  assert.equal(
+    tooLate({ direction: "sell", entry: 3610, extreme: 3620, tp1: 3600, atr: 20, equilibrium: 3615 }),
+    true,
+  );
+});
+
+test("a late opening-range close is rejected, and an early one keeps the nearby targets", () => {
+  const late = buildSignals({
+    fine: [
+      candle(asia, 3628, 3632, 3624, 3630),
+      candle(asia + 300, 3630, 3636, 3626, 3634),
+      candle(asia + 600, 3634, 3635, 3628, 3632),
+      candle(asia + 900, 3636, 3652, 3634, 3648),
+    ],
+    levels: [level({ id: "tp1", price: 3655, side: "buy" })],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1200,
+  });
+  assert.equal(late.some((signal) => signal.kind === "orb"), false);
+
+  const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
+  const early = buildSignals({
+    fine: [
+      ...prior,
+      candle(asia, 3600, 3601.2, 3599.2, 3600.2),
+      candle(asia + 300, 3600.2, 3601.4, 3599.4, 3600.6),
+      candle(asia + 600, 3600.6, 3601.1, 3599.6, 3600.4),
+      candle(asia + 900, 3600.4, 3603, 3600.2, 3602.2),
+    ],
     levels: [
-      level({ id: "too-close", price: 3655, side: "buy" }),
-      level({ id: "tp1", price: 3678, side: "buy" }),
-      level({ id: "bunched", price: 3682, side: "buy" }),
-      level({ id: "tp2", price: 3710, side: "buy" }),
+      level({ id: "tp1", price: 3610, side: "buy" }),
+      level({ id: "tp2", price: 3614, side: "buy" }),
+      level({ id: "tp3", price: 3620, side: "buy" }),
     ],
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1200,
   });
-  const orb = signals.find((signal) => signal.kind === "orb");
-  assert.ok(orb);
-  assert.equal(orb?.entry, 3648);
-  assert.equal(orb?.stop, 3624);
+  const orb = early.find((signal) => signal.kind === "orb");
+  assert.equal(orb?.entry, 3602.2);
+  assert.ok((orb?.stop ?? 0) < 3599.2);
   assert.deepEqual(
     orb?.targets.map((target) => target.price),
-    [3655, 3678, 3682],
+    [3610, 3614, 3620],
   );
-  assert.ok(orb?.targets.every((target) => target.source === "liquidity"));
 });
 
 test("a later tag of a spaced target is a hit, and a stop first is a stop", () => {
+  const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
   const base = [
-    candle(asia, 3628, 3632, 3624, 3630),
-    candle(asia + 300, 3630, 3636, 3626, 3634),
-    candle(asia + 600, 3634, 3635, 3628, 3632),
-    candle(asia + 900, 3636, 3652, 3634, 3648),
+    ...prior,
+    candle(asia, 3600, 3601.2, 3599.2, 3600.2),
+    candle(asia + 300, 3600.2, 3601.4, 3599.4, 3600.6),
+    candle(asia + 600, 3600.6, 3601.1, 3599.6, 3600.4),
+    candle(asia + 900, 3600.4, 3603, 3600.2, 3602.2),
+  ];
+  const levels = [
+    level({ id: "tp1", price: 3610, side: "buy" }),
+    level({ id: "tp2", price: 3614, side: "buy" }),
+    level({ id: "tp3", price: 3620, side: "buy" }),
   ];
   const hit = buildSignals({
-    fine: [...base, candle(asia + 1200, 3648, 3680, 3644, 3679)],
-    levels: [],
+    fine: [...base, candle(asia + 1200, 3602.2, 3612, 3600, 3611)],
+    levels,
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1500,
   });
-  assert.equal(hit[0]?.targets[0].price, 3672);
-  assert.equal(hit[0]?.status, "target");
-  assert.equal(hit[0]?.tpHit, 1);
-  assert.equal(hit[0]?.targetHitAt[0], asia + 1200);
+  const orb = hit.find((signal) => signal.kind === "orb");
+  assert.equal(orb?.targets[0].price, 3610);
+  assert.equal(orb?.status, "target");
+  assert.equal(orb?.tpHit, 1);
+  assert.equal(orb?.targetHitAt[0], asia + 1200);
 
   const stopped = buildSignals({
-    fine: [...base, candle(asia + 1200, 3648, 3655, 3620, 3625)],
-    levels: [],
+    fine: [...base, candle(asia + 1200, 3602.2, 3605, 3590, 3594)],
+    levels,
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1500,
   });
-  assert.equal(stopped[0]?.status, "stopped");
-  assert.equal(stopped[0]?.tpHit, 0);
-  assert.equal(stopped[0]?.stopHitAt, asia + 1200);
+  const stoppedOrb = stopped.find((signal) => signal.kind === "orb");
+  assert.equal(stoppedOrb?.status, "stopped");
+  assert.equal(stoppedOrb?.tpHit, 0);
+  assert.equal(stoppedOrb?.stopHitAt, asia + 1200);
 });
 
 test("a candle that touches the stop and the target is not called either", () => {
+  const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
   const signals = buildSignals({
     fine: [
-      candle(asia, 3628, 3632, 3624, 3630),
-      candle(asia + 300, 3630, 3636, 3626, 3634),
-      candle(asia + 600, 3634, 3635, 3628, 3632),
-      candle(asia + 900, 3636, 3652, 3634, 3648),
-      candle(asia + 1200, 3648, 3675, 3620, 3650),
+      ...prior,
+      candle(asia, 3600, 3601.2, 3599.2, 3600.2),
+      candle(asia + 300, 3600.2, 3601.4, 3599.4, 3600.6),
+      candle(asia + 600, 3600.6, 3601.1, 3599.6, 3600.4),
+      candle(asia + 900, 3600.4, 3603, 3600.2, 3602.2),
+      candle(asia + 1200, 3602.2, 3612, 3590, 3604),
     ],
-    levels: [],
+    levels: [level({ id: "tp1", price: 3610, side: "buy" })],
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1500,
   });
-  assert.equal(signals[0]?.status, "unclear");
+  assert.equal(signals.find((signal) => signal.kind === "orb")?.status, "unclear");
+});
+
+test("a change of character off a swept low is a reversal, and premium blocks it", () => {
+  const rows: Candle[] = [];
+  const add = (open: number, high: number, low: number, close: number) => {
+    rows.push(candle(asia + rows.length * 300, open, high, low, close));
+  };
+  for (let index = 0; index < 4; index += 1) add(100, 104, 96, 100);
+  add(100, 100.2, 98, 98.4);
+  add(98.4, 98.6, 96.2, 96.6);
+  add(96.6, 96.8, 95, 95.4);
+  add(95.4, 95.6, 94, 94.6);
+  add(94.6, 95.2, 94.4, 95);
+  add(95, 95.4, 94.6, 95.2);
+  add(95.2, 95.8, 95, 95.6);
+  add(95.6, 95.7, 94.8, 95);
+  add(95, 95.2, 94.6, 94.8);
+  add(94.8, 95, 94.4, 94.6);
+  add(94.6, 94.8, 93.5, 93.7);
+  add(93.7, 94.6, 93.6, 94.4);
+  add(94.4, 94.8, 94, 94.2);
+  add(94.2, 94.5, 93.9, 94.1);
+  add(94.1, 96.1, 94, 96);
+  const zone = { id: "dem", kind: "demand" as const, start: asia, end: asia + 100000, high: 95, low: 93.6 };
+  const shared = {
+    fine: rows,
+    levels: [level({ id: "ssl", price: 94.5, side: "sell", formedAt: asia - 60 })],
+    zones: [zone],
+    gaps: [],
+    events: [],
+    nowSec: asia + rows.length * 300,
+  };
+  const reversal = buildSignals(shared).find((signal) => signal.kind === "reversal");
+  assert.equal(reversal?.direction, "buy");
+  assert.equal(reversal?.entry, 96);
+  assert.ok((reversal?.stop ?? 100) < 93.5);
+  const blocked = buildSignals({
+    ...shared,
+    range: { high: 110, low: 90, eq: 94, premium: 105, discount: 95, start: asia },
+  });
+  assert.equal(blocked.some((signal) => signal.kind === "reversal"), false);
 });
 
 test("a breakout after the 90-minute open window is not a signal", () => {

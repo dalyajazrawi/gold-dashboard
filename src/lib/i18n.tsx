@@ -589,6 +589,9 @@ export function signalReason(signal: Pick<Signal, "kind" | "direction" | "sessio
       ? `كسر نطاق افتتاح ${session} ${signal.direction === "buy" ? "للأعلى" : "للأسفل"}، ${trend}`
       : `${session} opening-range breakout ${signal.direction === "buy" ? "up" : "down"}, ${trend}`;
   }
+  if (signal.kind === "reversal") {
+    return lang === "ar" ? "انعكاس ترند من منطقة ارتداد" : "Trend reversal from zone";
+  }
   if (signal.kind === "sweep") {
     if (lang === "ar") {
       return signal.direction === "buy"
@@ -630,9 +633,13 @@ export function journalText(entry: JournalEntry, lang: Lang): string {
           ? lang === "ar"
             ? "سحب سيولة"
             : "liquidity sweep"
-          : lang === "ar"
-            ? "إعادة اختبار"
-            : "retest";
+          : entry.signalKind === "reversal"
+            ? lang === "ar"
+              ? "انعكاس ترند"
+              : "trend reversal"
+            : lang === "ar"
+              ? "إعادة اختبار"
+              : "retest";
     return `${side} · ${session} · ${kind}`;
   }
   if (entry.kind === "signalExit") {
