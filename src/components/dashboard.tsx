@@ -33,10 +33,31 @@ import { useNow } from "@/lib/use-now";
 import { I18nProvider, levelReason, useI18n } from "@/lib/i18n";
 import { DEFAULT_LAYERS, type Layers } from "@/lib/layers";
 import { analyze } from "@/lib/market/analyze";
-import type { MarketBundle, Timeframe } from "@/lib/market/types";
+import { stabilizeSignals } from "@/lib/market/signals";
+import type { MarketBundle, Signal, Timeframe } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
 
 const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1H", "4H"];
+const SIGNAL_MEMORY = "sikka-open-signals";
+
+function readRememberedSignals(): Signal[] {
+  try {
+    const raw = window.localStorage.getItem(SIGNAL_MEMORY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as Signal[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRememberedSignals(signals: Signal[]) {
+  try {
+    window.localStorage.setItem(SIGNAL_MEMORY, JSON.stringify(signals.slice(0, 20)));
+  } catch {
+    // The in-memory copy still keeps the open signal stable for this visit.
+  }
+}
 
 function Logo() {
   return (
@@ -71,6 +92,8 @@ function Desk() {
   const layersWrap = useRef<HTMLDivElement>(null);
   const request = useRef(0);
   const bundleRef = useRef<MarketBundle | null>(null);
+  const rememberedSignals = useRef<Signal[]>([]);
+  const [memoryReady, setMemoryReady] = useState(false);
   const now = useNow(15_000);
 
   const load = useCallback(async (timeframe: Timeframe, quiet: boolean) => {
@@ -150,10 +173,22 @@ function Desk() {
     };
   }, [layersOpen, desktop]);
 
-  const analysis = useMemo(
-    () => (bundle && bundle.chart.length && now > 0 ? analyze(bundle, Math.floor(now / 1000)) : null),
-    [bundle, now],
-  );
+  const analysis = useMemo(() => {
+    if (!bundle || !bundle.chart.length || now <= 0) return null;
+    const computed = analyze(bundle, Math.floor(now / 1000));
+    const signals = stabilizeSignals(rememberedSignals.current, computed.signals);
+    rememberedSignals.current = signals;
+    return { ...computed, signals };
+  }, [bundle, now, memoryReady]);
+
+  useEffect(() => {
+    rememberedSignals.current = stabilizeSignals(readRememberedSignals(), rememberedSignals.current);
+    setMemoryReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (analysis) writeRememberedSignals(analysis.signals);
+  }, [analysis]);
   const alerts = useSignalAlerts(analysis?.signals ?? null);
   const pending = Boolean(bundle && bundle.timeframe !== tf && !stale);
   const fresh = analysis?.priceTime ? now / 1000 - analysis.priceTime < 15 * 60 : false;

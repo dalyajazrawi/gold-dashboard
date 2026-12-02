@@ -174,7 +174,7 @@ export function markHits(levels: LiquidityLevel[], series: Candle[][]) {
     let best: number | null = null;
     for (const candles of series) {
       for (const candle of candles) {
-        if (candle.time <= item.formedAt) continue;
+        if (!candle.closed || candle.time <= item.formedAt) continue;
         const touched = item.side === "buy" ? candle.high >= item.price : candle.low <= item.price;
         if (!touched) continue;
         if (best === null || candle.time < best) best = candle.time;

@@ -261,6 +261,7 @@ export const ChartView = forwardRef<
     const overlayRef = useRef<ChartOverlay | null>(null);
     const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
     const linesRef = useRef<IPriceLine[]>([]);
+    const lineKeyRef = useRef("");
     const fitted = useRef<string>("");
     const seen = useRef<Candle[]>([]);
     const fontRef = useRef("12px sans-serif");
@@ -356,6 +357,7 @@ export const ChartView = forwardRef<
         overlayRef.current = null;
         markersRef.current = null;
         linesRef.current = [];
+        lineKeyRef.current = "";
         fitted.current = "";
         seen.current = [];
       };
@@ -438,7 +440,8 @@ export const ChartView = forwardRef<
           .map((point) => ({ time: point.time as UTCTimestamp, value: point.value })),
       );
       const series = seriesRef.current;
-      if (series) {
+      const lineKey = drawn.lines.map((line) => `${line.price}|${line.title}|${line.color}|${line.style}`).join(";");
+      if (series && lineKey !== lineKeyRef.current) {
         for (const line of linesRef.current) series.removePriceLine(line);
         linesRef.current = drawn.lines.map((line) =>
           series.createPriceLine({
@@ -450,6 +453,7 @@ export const ChartView = forwardRef<
             axisLabelVisible: true,
           }),
         );
+        lineKeyRef.current = lineKey;
       }
       overlayRef.current?.setModel(
         drawn.shades,

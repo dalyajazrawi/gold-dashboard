@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatMichigan } from "../format";
-import { buildSignals, chartSignal, chooseStop, entryOnChart, selectTargets, stopOnChart, targetOnChart } from "./signals";
+import {
+  buildSignals,
+  chartSignal,
+  chooseStop,
+  entryOnChart,
+  selectTargets,
+  stabilizeSignals,
+  stopOnChart,
+  targetOnChart,
+} from "./signals";
 import type { Candle, LiquidityLevel, Signal } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
@@ -250,11 +259,12 @@ test("the open signal keeps every target line, and a finished trade leaves the c
     stopHitAt: now - 3000,
   });
   assert.equal(chartSignal([current, oldFinished])?.id, "current");
+  assert.equal(chartSignal([oldFinished]), null);
   assert.equal(entryOnChart(current), true);
   assert.equal(stopOnChart(current), true);
   assert.equal(targetOnChart(current, 0), true);
   assert.equal(targetOnChart(current, 1), true);
-  assert.equal(chartSignal([oldFinished, current]), null);
+  assert.equal(chartSignal([oldFinished, current])?.id, "current");
   assert.equal(entryOnChart(oldFinished), false);
   assert.equal(stopOnChart(oldFinished), false);
   assert.equal(targetOnChart(oldFinished, 0), false);
@@ -267,4 +277,58 @@ test("the open signal keeps every target line, and a finished trade leaves the c
     status: "target",
   });
   assert.equal(chartSignal([completed]), null);
+});
+
+test("a shifted window and a live wick keep the same open signal", () => {
+  const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
+  const session = [
+    candle(asia, 3600, 3601.2, 3599.2, 3600.2),
+    candle(asia + 300, 3600.2, 3601.4, 3599.4, 3600.6),
+    candle(asia + 600, 3600.6, 3601.1, 3599.6, 3600.4),
+    candle(asia + 900, 3600.4, 3603, 3600.2, 3602.2),
+  ];
+  const levels = [level({ id: "tp1", price: 3610, side: "buy" })];
+  const first = buildSignals({
+    fine: [...prior, ...session],
+    levels,
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1200,
+  });
+  const open = chartSignal(first);
+  assert.ok(open);
+  assert.equal(open?.status, "active");
+
+  const liveWick = candle(asia + 1200, 3602.2, 3604, 3580, 3601, false);
+  const ticked = buildSignals({
+    fine: [...prior, ...session, liveWick],
+    levels,
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1500,
+  });
+  assert.equal(chartSignal(ticked)?.id, open?.id);
+  assert.equal(chartSignal(ticked)?.status, "active");
+
+  const shifted = buildSignals({
+    fine: [...prior.slice(0, 8), liveWick],
+    levels,
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1500,
+  });
+  assert.equal(chartSignal(shifted), null);
+  const stable = stabilizeSignals(first, shifted);
+  const still = chartSignal(stable);
+  assert.equal(still?.id, open?.id);
+  assert.equal(still?.entry, open?.entry);
+  assert.equal(still?.stop, open?.stop);
+  assert.equal(still?.status, "active");
+  assert.deepEqual(
+    still?.targets.map((target) => target.price),
+    open?.targets.map((target) => target.price),
+  );
 });

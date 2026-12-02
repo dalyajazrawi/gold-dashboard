@@ -166,7 +166,7 @@ function settle(signal: Signal, candles: Candle[]) {
   let exitTime: number | undefined;
   let stopHitAt: number | undefined;
   for (const candle of candles) {
-    if (candle.time <= signal.time) continue;
+    if (!candle.closed || candle.time <= signal.time) continue;
     const stopHit = signal.direction === "buy" ? candle.low <= signal.stop : candle.high >= signal.stop;
     let advanced = false;
     while (tpHit < signal.targets.length) {
@@ -212,11 +212,53 @@ export function tradeFinished(signal: Signal) {
   return signal.targets.length > 0 && signal.tpHit >= signal.targets.length;
 }
 
-/** Newest signal that is still open. A finished or older trade leaves the chart. */
+/** Newest signal that is still open. A finished newer trade does not hide an older open one. */
 export function chartSignal(signals: Signal[]): Signal | null {
-  const latest = signals[0];
-  if (!latest || tradeFinished(latest)) return null;
-  return latest;
+  return signals.find((signal) => !tradeFinished(signal)) ?? null;
+}
+
+function samePlan(left: Signal, right: Signal) {
+  return (
+    left.entry === right.entry &&
+    left.stop === right.stop &&
+    left.direction === right.direction &&
+    left.targets.length === right.targets.length &&
+    left.targets.every((target, index) => target.price === right.targets[index]?.price)
+  );
+}
+
+/**
+ * Keep a signal after it has been emitted. A later compute may drop it when the
+ * candle window shifts, or may redraw its targets. The original plan stays.
+ * Progress (a target or the stop) is taken only when the new copy has the same plan.
+ */
+export function stabilizeSignals(previous: Signal[], computed: Signal[]): Signal[] {
+  const priorById = new Map(previous.map((signal) => [signal.id, signal]));
+  const merged: Signal[] = [];
+  const seen = new Set<string>();
+  for (const signal of computed) {
+    const prior = priorById.get(signal.id);
+    if (!prior) {
+      merged.push(signal);
+    } else if (tradeFinished(prior) || !samePlan(prior, signal)) {
+      merged.push(prior);
+    } else {
+      merged.push({
+        ...prior,
+        tpHit: signal.tpHit,
+        targetHitAt: signal.targetHitAt,
+        status: signal.status,
+        exitTime: signal.exitTime,
+        stopHitAt: signal.stopHitAt,
+        stoppedLater: signal.stoppedLater,
+      });
+    }
+    seen.add(signal.id);
+  }
+  for (const prior of previous) {
+    if (!seen.has(prior.id)) merged.push(prior);
+  }
+  return merged.sort((a, b) => b.time - a.time);
 }
 
 export function entryOnChart(signal: Signal) {
@@ -235,7 +277,7 @@ export function targetOnChart(signal: Signal, index: number) {
 
 function orbOf(candles: Candle[], start: number) {
   const end = start + 15 * 60;
-  const rows = candles.filter((candle) => candle.time >= start && candle.time < end);
+  const rows = candles.filter((candle) => candle.closed && candle.time >= start && candle.time < end);
   if (rows.length < 2) return null;
   if (rows[0].time - start > 5 * 60) return null;
   if (rows[rows.length - 1].time < start + 10 * 60) return null;
