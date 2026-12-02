@@ -383,11 +383,6 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                 <Num className="text-xs text-muted-foreground">{formatMichigan(open.time, true)}</Num>
               </div>
               <p className="mt-2 text-sm">{signalReason(open, lang)}</p>
-              {open.kind === "liqSweep" ? (
-                <p className={`mt-1 text-sm font-semibold ${open.direction === "sell" ? SIDE_SELL : SIDE_BUY}`}>
-                  {open.direction === "sell" ? t.confirmDown : t.confirmUp}
-                </p>
-              ) : null}
               {open.extended && !open.extensionExit ? (
                 <p className="mt-2 text-sm font-medium text-[#22ff88] [text-shadow:0_0_6px_#22ff88]">
                   {t.extendBanner} <Num>{formatPrice(open.targets[3]?.price)}</Num>
@@ -410,11 +405,6 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                       <span className="text-sm font-medium">{t.sessions[signal.session]}</span>
                       <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
                     </div>
-                    {signal.kind === "liqSweep" ? (
-                      <p className={`mt-1 text-sm font-semibold ${signal.direction === "sell" ? SIDE_SELL : SIDE_BUY}`}>
-                        {signal.direction === "sell" ? t.confirmDown : t.confirmUp}
-                      </p>
-                    ) : null}
                     <SignalLevels signal={signal} />
                     {signal.extensionExit === "trail" ? <p className="mt-2 text-xs text-muted-foreground">{t.trailExit}</p> : null}
                     {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}

@@ -281,54 +281,6 @@ test("the open signal keeps every target line, and a finished trade leaves the c
   assert.equal(chartSignal([completed]), null);
 });
 
-test("a liquidity sweep needs a later close through the higher low", () => {
-  const rows: Candle[] = [];
-  const push = (open: number, high: number, low: number, close: number, closed = true) => {
-    rows.push(candle(asia + rows.length * 300, open, high, low, close, closed));
-  };
-  for (let index = 0; index < 16; index += 1) push(100, 103, 97, 100);
-  push(100, 111, 99, 110);
-  push(110, 111, 107, 108);
-  push(108, 109, 105, 106);
-  push(106, 107, 98, 99);
-  push(99, 106, 98.5, 105);
-  push(105, 108, 104, 107);
-  push(107, 108, 102, 103);
-  push(103, 112, 103, 111);
-  push(111, 118, 109, 112);
-  const levelHi = level({ id: "hi", price: 113, side: "buy", kind: "pdh", formedAt: asia - 60 });
-  const before = buildSignals({
-    fine: rows,
-    levels: [levelHi],
-    zones: [],
-    gaps: [],
-    events: [],
-    nowSec: rows[rows.length - 1].time + 60,
-  });
-  assert.equal(before.some((signal) => signal.kind === "liqSweep"), false);
-  const forming = [...rows, candle(asia + rows.length * 300, 112, 113, 100, 101, false)];
-  assert.equal(
-    buildSignals({ fine: forming, levels: [levelHi], zones: [], gaps: [], events: [], nowSec: forming.at(-1)!.time + 60 }).some(
-      (signal) => signal.kind === "liqSweep",
-    ),
-    false,
-  );
-  const confirmed = [...rows, candle(asia + rows.length * 300, 112, 113, 100, 101)];
-  const signals = buildSignals({
-    fine: confirmed,
-    levels: [levelHi],
-    zones: [],
-    gaps: [],
-    events: [],
-    nowSec: confirmed.at(-1)!.time + 60,
-  });
-  const sell = signals.find((signal) => signal.kind === "liqSweep");
-  assert.equal(sell?.direction, "sell");
-  assert.equal(sell?.time, confirmed.at(-1)?.time);
-  assert.equal(sell?.entry, 101);
-  assert.ok((sell?.stop ?? 0) > 118);
-});
-
 test("a shifted window and a live wick keep the same open signal", () => {
   const prior = Array.from({ length: 20 }, (_, index) => candle(asia - (20 - index) * 300, 3600, 3608, 3592, 3600));
   const session = [

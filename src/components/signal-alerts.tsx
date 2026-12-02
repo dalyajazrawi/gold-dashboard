@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { diffHits, type HitAlert, type HitSnapshot } from "@/lib/alerts";
 import { playHits, suspendAudio, unlockAudio } from "@/lib/chime";
 import { formatPrice } from "@/lib/format";
-import { signalReason, useI18n } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import type { Signal } from "@/lib/market/types";
 
 const STORAGE_KEY = "sikka-sound";
@@ -18,17 +18,16 @@ function snapshot(signal: Signal): HitSnapshot {
   };
 }
 
-function alertText(alert: HitAlert, signal: Signal, t: ReturnType<typeof useI18n>["t"], lang: "ar" | "en") {
+function alertText(alert: HitAlert, signal: Signal, t: ReturnType<typeof useI18n>["t"]) {
   const side = signal.direction === "buy" ? t.buy : t.sell;
   const session = t.sessions[signal.session];
-  if (alert.kind === "entry") return signalReason(signal, lang);
   if (alert.kind === "stop") return `✕ ${t.stopReached} — ${side} ${session}`;
   if (alert.kind === "extend") return `${t.extendBanner} ${formatPrice(signal.targets[3]?.price)}`;
   return `✅ ${t.tp} ${alert.targetIndex + 1} ${t.targetReached} — ${side} ${session}`;
 }
 
 export function useSignalAlerts(signals: Signal[] | null) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const seen = useRef<HitSnapshot[] | null>(null);
   const [wanted, setWanted] = useState(false);
   const [live, setLive] = useState(false);
@@ -69,7 +68,7 @@ export function useSignalAlerts(signals: Signal[] | null) {
       const signal = byId.get(alert.id);
       if (!signal) return [];
       toastId.current += 1;
-      return [{ id: toastId.current, text: alertText(alert, signal, t, lang) }];
+      return [{ id: toastId.current, text: alertText(alert, signal, t) }];
     });
     if (!fresh.length) return;
     setToasts((items) => [...items, ...fresh].slice(-4));
@@ -77,7 +76,7 @@ export function useSignalAlerts(signals: Signal[] | null) {
     window.setTimeout(() => {
       setToasts((items) => items.filter((item) => !ids.has(item.id)));
     }, 4500);
-  }, [signals, wanted, t, lang]);
+  }, [signals, wanted, t]);
 
   const toggleSound = () => {
     if (live) {

@@ -50,8 +50,6 @@ type Copy = {
   extendBanner: string;
   trailStop: string;
   trailExit: string;
-  confirmDown: string;
-  confirmUp: string;
   signalRule: string;
   rBased: string;
   fromLiquidity: string;
@@ -197,8 +195,6 @@ const ar: Copy = {
   extendBanner: "الترند مستمر — كمل للهدف الرابع",
   trailStop: "وقف متحرك عند الهدف 2",
   trailExit: "الهدف الثالث + خروج متحرك",
-  confirmDown: "تأكيد هبوط",
-  confirmUp: "تأكيد صعود",
   signalRule: "الدخول هو إغلاق الشمعة. الأهداف تمشي منطقة بمنطقة في اتجاه الصفقة: أقرب منطقة أبعد من الدخول بدولارين على الأقل، ثم المنطقة التالية، ثم التي بعدها. ما بين مستويين أقل من دولار ونصف يُحسب منطقة واحدة. الوقف 10 دولارات على الأقل، ويُقرَّب إلى بنية الصفقة بمسافة 5 دولارات إذا كان الهدف الأول لا يعطي 1R.",
   rBased: "مضاعف R",
   fromLiquidity: "منطقة",
@@ -350,8 +346,6 @@ const en: Copy = {
   extendBanner: "Trend still running — continue to target four",
   trailStop: "Stop trailed to TP2",
   trailExit: "TP3 + trailing exit",
-  confirmDown: "Bearish confirmation",
-  confirmUp: "Bullish confirmation",
   signalRule: "Entry is the candle close. Targets walk the chart zone by zone: the first zone at least $2 beyond entry, then the next distinct zone, then the one after that. Levels within $1.50 of each other are one zone. The stop is at least $10, unless that would make TP1 pay less than 1R, in which case it uses the structure with about a $5 minimum.",
   rBased: "R multiple",
   fromLiquidity: "Zone",
@@ -604,15 +598,6 @@ export function signalReason(signal: Pick<Signal, "kind" | "direction" | "sessio
       ? `كسر نطاق افتتاح ${session} ${signal.direction === "buy" ? "للأعلى" : "للأسفل"}، ${trend}`
       : `${session} opening-range breakout ${signal.direction === "buy" ? "up" : "down"}, ${trend}`;
   }
-  if (signal.kind === "liqSweep") {
-    return lang === "ar"
-      ? signal.direction === "sell"
-        ? "بيع من منطقة سيولة (سحب + انعكاس)"
-        : "شراء من منطقة سيولة (سحب + انعكاس)"
-      : signal.direction === "sell"
-        ? "Sell from a liquidity zone (sweep + reversal)"
-        : "Buy from a liquidity zone (sweep + reversal)";
-  }
   if (signal.kind === "sweep") {
     if (lang === "ar") {
       return signal.direction === "buy"
@@ -654,13 +639,9 @@ export function journalText(entry: JournalEntry, lang: Lang): string {
           ? lang === "ar"
             ? "سحب سيولة"
             : "liquidity sweep"
-          : entry.signalKind === "liqSweep"
-            ? lang === "ar"
-              ? "سحب من منطقة سيولة"
-              : "liquidity-zone sweep"
-            : lang === "ar"
-              ? "إعادة اختبار"
-              : "retest";
+          : lang === "ar"
+            ? "إعادة اختبار"
+            : "retest";
     return `${side} · ${session} · ${kind}`;
   }
   if (entry.kind === "signalExit") {

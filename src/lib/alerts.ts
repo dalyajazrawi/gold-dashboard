@@ -8,8 +8,7 @@ export type HitSnapshot = {
 export type HitAlert =
   | { kind: "target"; id: string; targetIndex: number }
   | { kind: "stop"; id: string }
-  | { kind: "extend"; id: string }
-  | { kind: "entry"; id: string };
+  | { kind: "extend"; id: string };
 
 /**
  * Hits already on screen when a signal is first seen are not alerts.
@@ -22,10 +21,7 @@ export function diffHits(previous: HitSnapshot[] | null, current: HitSnapshot[])
   const alerts: HitAlert[] = [];
   for (const row of current) {
     const old = prior.get(row.id);
-    if (!old) {
-      if (!row.stopHit && row.tpHit === 0) alerts.push({ kind: "entry", id: row.id });
-      continue;
-    }
+    if (!old) continue;
     const from = Math.max(0, Math.floor(old.tpHit));
     const to = Math.max(from, Math.floor(row.tpHit));
     for (let index = from; index < to; index += 1) {
