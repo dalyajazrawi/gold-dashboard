@@ -199,7 +199,8 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       };
       for (const signal of lined) {
         const stopped = signal.status === "stopped" || signal.stoppedLater;
-        addLine(signal.entry, labels.entry, "#e0b15a", LineStyle.Solid, 2);
+        const side = signal.direction === "buy" ? labels.buy : labels.sell;
+        addLine(signal.entry, `${labels.entry} ${side}`, "#e0b15a", LineStyle.Solid, 2);
         addLine(signal.stop, `${labels.stop}${stopped ? " ✕" : ""}`, "#ff8b7a", LineStyle.Dashed, 1);
         signal.targets.forEach((target, index) =>
           addLine(

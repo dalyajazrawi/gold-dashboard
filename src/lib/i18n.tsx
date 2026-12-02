@@ -53,6 +53,10 @@ type Copy = {
   entry: string;
   stop: string;
   tp: string;
+  soundEnable: string;
+  soundMute: string;
+  targetReached: string;
+  stopReached: string;
   statusActive: string;
   statusTarget: string;
   statusStopped: string;
@@ -189,6 +193,10 @@ const ar: Copy = {
   entry: "دخول",
   stop: "وقف",
   tp: "هدف",
+  soundEnable: "🔔 تفعيل الصوت",
+  soundMute: "كتم الصوت",
+  targetReached: "تحقق",
+  stopReached: "ضُرب الوقف",
   statusActive: "نشطة",
   statusTarget: "تحقق هدف",
   statusStopped: "ضرب الوقف",
@@ -331,6 +339,10 @@ const en: Copy = {
   entry: "Entry",
   stop: "Stop",
   tp: "Target",
+  soundEnable: "🔔 Enable sound",
+  soundMute: "Mute sound",
+  targetReached: "hit",
+  stopReached: "Stop hit",
   statusActive: "Active",
   statusTarget: "Target hit",
   statusStopped: "Stopped",

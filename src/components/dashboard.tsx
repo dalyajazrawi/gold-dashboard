@@ -25,6 +25,7 @@ import {
   TodayPanel,
 } from "@/components/panels";
 import { SessionClock } from "@/components/session-clock";
+import { AlertToasts, useSignalAlerts } from "@/components/signal-alerts";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { formatMichigan, formatPrice } from "@/lib/format";
@@ -153,6 +154,7 @@ function Desk() {
     () => (bundle && bundle.chart.length && now > 0 ? analyze(bundle, Math.floor(now / 1000)) : null),
     [bundle, now],
   );
+  const alerts = useSignalAlerts(analysis?.signals ?? null);
   const pending = Boolean(bundle && bundle.timeframe !== tf && !stale);
   const fresh = analysis?.priceTime ? now / 1000 - analysis.priceTime < 15 * 60 : false;
 
@@ -170,7 +172,17 @@ function Desk() {
               <p className="text-[11px] text-primary">{t.utc}</p>
             </div>
           </div>
-          <div className="flex rounded-full border border-border p-0.5" role="group" aria-label={lang === "ar" ? "اللغة" : "Language"}>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="inline-flex h-11 items-center rounded-full border border-border px-3 text-sm"
+              aria-pressed={alerts.live}
+              aria-label={alerts.live ? t.soundMute : t.soundEnable}
+              onClick={alerts.toggleSound}
+            >
+              {alerts.live ? "🔕" : t.soundEnable}
+            </button>
+            <div className="flex rounded-full border border-border p-0.5" role="group" aria-label={lang === "ar" ? "اللغة" : "Language"}>
             <button
               type="button"
               className={`h-9 rounded-full px-3 text-sm ${lang === "ar" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
@@ -187,6 +199,7 @@ function Desk() {
             >
               EN
             </button>
+            </div>
           </div>
         </div>
       </header>
@@ -401,6 +414,7 @@ function Desk() {
           </>
         ) : null}
       </main>
+      <AlertToasts toasts={alerts.toasts} />
       <Sheet open={layersOpen && !desktop} onOpenChange={setLayersOpen}>
         <SheetContent side="bottom" className="max-h-[86vh] overflow-y-auto rounded-t-3xl pb-8">
           <div className="px-4 pt-2">
