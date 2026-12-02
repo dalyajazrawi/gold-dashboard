@@ -207,58 +207,30 @@ function settle(signal: Signal, candles: Candle[]) {
   signal.stopHitAt = stopHitAt;
 }
 
-/** How long a fresh ✅ or ✕ stays on the chart and in the full target box. */
-export const HIT_LINGER_SEC = 5 * 60;
-
-export function targetStillMarked(signal: Signal, index: number, nowSec: number) {
-  if (index >= signal.tpHit) return false;
-  const hitAt = signal.targetHitAt[index];
-  return hitAt !== undefined && nowSec - hitAt < HIT_LINGER_SEC;
-}
-
-/** A reached target leaves the chart once the check has been up for about five minutes. */
-export function targetOnChart(signal: Signal, index: number, nowSec: number) {
-  if (index < 0 || index >= signal.targets.length) return false;
-  if (index < signal.tpHit) return targetStillMarked(signal, index, nowSec);
-  if (signal.stopHitAt !== undefined || tradeFinished(signal)) return false;
-  return true;
-}
-
 export function tradeFinished(signal: Signal) {
   if (signal.stopHitAt !== undefined) return true;
   return signal.targets.length > 0 && signal.tpHit >= signal.targets.length;
 }
 
-function finishedAt(signal: Signal): number | undefined {
-  if (signal.stopHitAt !== undefined) return signal.stopHitAt;
-  if (signal.targets.length > 0 && signal.tpHit >= signal.targets.length) {
-    return signal.targetHitAt[signal.tpHit - 1] ?? signal.exitTime;
-  }
-  return undefined;
-}
-
-/**
- * The newest signal only. A finished one stays for the short check or X,
- * then it is gone. Older signals never come back.
- */
-export function signalFocus(signals: Signal[], nowSec: number): Signal | null {
+/** Newest signal that is still open. A finished or older trade leaves the chart. */
+export function chartSignal(signals: Signal[]): Signal | null {
   const latest = signals[0];
-  if (!latest) return null;
-  if (!tradeFinished(latest)) return latest;
-  const ended = finishedAt(latest);
-  if (ended !== undefined && nowSec - ended < HIT_LINGER_SEC) return latest;
-  return null;
+  if (!latest || tradeFinished(latest)) return null;
+  return latest;
 }
 
-/** A finished trade does not keep an entry label on the chart. */
 export function entryOnChart(signal: Signal) {
   return !tradeFinished(signal);
 }
 
-export function stopOnChart(signal: Signal, nowSec: number) {
-  const stopped = signal.status === "stopped" || signal.stoppedLater;
-  if (!stopped) return !tradeFinished(signal);
-  return signal.stopHitAt !== undefined && nowSec - signal.stopHitAt < HIT_LINGER_SEC;
+export function stopOnChart(signal: Signal) {
+  return !tradeFinished(signal);
+}
+
+/** Hit targets stay on the chart, with a check, until the whole signal is finished. */
+export function targetOnChart(signal: Signal, index: number) {
+  if (tradeFinished(signal)) return false;
+  return index >= 0 && index < signal.targets.length;
 }
 
 function orbOf(candles: Candle[], start: number) {

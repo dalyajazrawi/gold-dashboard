@@ -32,6 +32,13 @@ export type Band = {
 
 type CandleTime = { time: number };
 
+export type GlowLabel = {
+  price: number;
+  lead: string;
+  word: string;
+  color: string;
+};
+
 export class ChartOverlay implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
   private series: ISeriesApi<"Candlestick", Time> | null = null;
@@ -39,6 +46,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private shades: Shade[] = [];
   private bands: Band[] = [];
   private candles: CandleTime[] = [];
+  private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
 
@@ -66,11 +74,12 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     return this.paneViewsCache;
   }
 
-  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string) {
+  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = []) {
     this.shades = shades;
     this.bands = bands;
     this.candles = candles;
     this.font = font;
+    this.glow = glow;
     this.requestUpdate?.();
   }
 
@@ -121,6 +130,9 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       for (const shade of this.shades) {
         if (Boolean(shade.behind) !== behind) continue;
         this.rect(ctx, shade, width);
+      }
+      if (!behind) {
+        for (const tag of this.glow) this.glowLabel(ctx, tag, width);
       }
       ctx.restore();
     });
@@ -177,6 +189,27 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       }
     }
     if (shade.label) this.label(ctx, shade.label, Math.max(left + 4, 4), top + 11, "#e7edf5");
+  }
+
+  private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {
+    const series = this.series;
+    if (!series) return;
+    const y = series.priceToCoordinate(tag.price);
+    if (y === null) return;
+    ctx.save();
+    ctx.font = this.font;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "right";
+    const right = width - 6;
+    ctx.shadowColor = tag.color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = tag.color;
+    ctx.fillText(tag.word, right, y);
+    const wordWidth = ctx.measureText(tag.word).width;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#e0b15a";
+    ctx.fillText(`${tag.lead} `, right - wordWidth, y);
+    ctx.restore();
   }
 
   private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {

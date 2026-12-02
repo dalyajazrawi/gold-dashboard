@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatMichigan } from "../format";
-import { buildSignals, chooseStop, entryOnChart, selectTargets, signalFocus, stopOnChart, targetOnChart } from "./signals";
+import { buildSignals, chartSignal, chooseStop, entryOnChart, selectTargets, stopOnChart, targetOnChart } from "./signals";
 import type { Candle, LiquidityLevel, Signal } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
@@ -233,47 +233,38 @@ function trade(partial: Partial<Signal> & Pick<Signal, "id" | "time">): Signal {
   };
 }
 
-test("only the newest open signal keeps chart lines, and a finished entry does not", () => {
+test("the open signal keeps every target line, and a finished trade leaves the chart", () => {
   const now = 1_000_000;
-  const current = trade({ id: "current", time: now - 60 });
+  const current = trade({
+    id: "current",
+    time: now - 60,
+    tpHit: 1,
+    targetHitAt: [now - 600],
+    status: "target",
+  });
   const oldFinished = trade({
     id: "old",
     time: now - 3600,
     entry: 3644.58,
     status: "stopped",
     stopHitAt: now - 3000,
-    stoppedLater: false,
   });
-  const signals = [current, oldFinished];
-  assert.equal(signalFocus(signals, now)?.id, "current");
+  assert.equal(chartSignal([current, oldFinished])?.id, "current");
   assert.equal(entryOnChart(current), true);
+  assert.equal(stopOnChart(current), true);
+  assert.equal(targetOnChart(current, 0), true);
+  assert.equal(targetOnChart(current, 1), true);
+  assert.equal(chartSignal([oldFinished, current]), null);
   assert.equal(entryOnChart(oldFinished), false);
-  assert.equal(stopOnChart(oldFinished, now), false);
-  assert.equal(targetOnChart(oldFinished, 0, now), false);
+  assert.equal(stopOnChart(oldFinished), false);
+  assert.equal(targetOnChart(oldFinished, 0), false);
 
-  const justStopped = trade({
-    id: "just-stopped",
+  const completed = trade({
+    id: "done",
     time: now - 600,
-    entry: 3644.58,
-    status: "stopped",
-    stopHitAt: now - 60,
-  });
-  assert.equal(signalFocus([justStopped, oldFinished], now)?.id, "just-stopped");
-  assert.equal(entryOnChart(justStopped), false);
-  assert.equal(stopOnChart(justStopped, now), true);
-  assert.equal(signalFocus([justStopped], now + 6 * 60), null);
-
-  const oneHit = trade({
-    id: "partial",
-    time: now - 600,
-    tpHit: 1,
-    targetHitAt: [now - 6 * 60],
+    tpHit: 2,
+    targetHitAt: [now - 400, now - 30],
     status: "target",
   });
-  assert.equal(signalFocus([oneHit], now)?.id, "partial");
-  assert.equal(entryOnChart(oneHit), true);
-  assert.equal(targetOnChart(oneHit, 0, now), false);
-  assert.equal(targetOnChart(oneHit, 1, now), true);
-  const fresh = trade({ ...oneHit, targetHitAt: [now - 60] });
-  assert.equal(targetOnChart(fresh, 0, now), true);
+  assert.equal(chartSignal([completed]), null);
 });

@@ -7,9 +7,8 @@ import { Switch } from "@/components/ui/switch";
 import { formatMichigan, formatPct, formatPrice, formatSigned } from "@/lib/format";
 import { journalText, levelReason, signalReason, useI18n } from "@/lib/i18n";
 import { LAYER_KEYS, layersAll, type Layers } from "@/lib/layers";
-import { signalFocus, targetStillMarked } from "@/lib/market/signals";
+import { chartSignal } from "@/lib/market/signals";
 import type { Analysis, Signal } from "@/lib/market/types";
-import { useNow } from "@/lib/use-now";
 import type { NewsEvent } from "@/lib/feed";
 
 function Num({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -302,99 +301,113 @@ function signalStatusLabel(status: Analysis["signals"][number]["status"], t: Ret
   return t.statusUnclear;
 }
 
-function TargetCell({ signal, index, nowSec }: { signal: Signal; index: number; nowSec: number }) {
+const SIDE_BUY = "text-[#22ff88] [text-shadow:0_0_6px_#22ff88,0_0_12px_#22ff88]";
+const SIDE_SELL = "text-[#ff4d5e] [text-shadow:0_0_6px_#ff4d5e,0_0_12px_#ff4d5e]";
+
+function SideWord({ direction }: { direction: Signal["direction"] }) {
   const { t } = useI18n();
-  const target = signal.targets[index];
-  const reached = Boolean(target) && signal.tpHit > index;
-  const fresh = reached && targetStillMarked(signal, index, nowSec);
-  if (reached && !fresh) {
-    return (
-      <span key={`${signal.id}-tp-${index}`} className="inline-flex h-7 items-center rounded-full border border-border px-2 text-xs text-muted-foreground">
-        tp{index + 1} ✅
-      </span>
-    );
-  }
+  const buy = direction === "buy";
+  return <span className={`font-semibold ${buy ? SIDE_BUY : SIDE_SELL}`}>{buy ? t.buy : t.sell}</span>;
+}
+
+function SignalLevels({ signal }: { signal: Signal }) {
+  const { t } = useI18n();
   return (
-    <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
-      <dt className="text-xs text-muted-foreground">
-        {t.tp} {index + 1}
-        {fresh ? " ✅" : ""}
-      </dt>
-      <dd className="mt-1 text-sm font-semibold">
-        <Num>{target ? formatPrice(target.price) : "—"}</Num>
-      </dd>
-      <dd className="text-xs text-muted-foreground">
-        {target ? (
-          <>
-            <Num>1:{target.rr.toFixed(2)}</Num>
-            {" · "}
-            {target.source === "r" ? t.rBased : t.fromLiquidity}
-          </>
-        ) : (
-          t.noTargetSlot
-        )}
-      </dd>
-    </div>
+    <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="rounded-xl bg-card px-2 py-2">
+        <dt className="text-xs text-muted-foreground">{t.entry}</dt>
+        <dd className="mt-1 text-sm font-semibold">
+          <Num>{formatPrice(signal.entry)}</Num>
+        </dd>
+      </div>
+      <div className="rounded-xl bg-card px-2 py-2">
+        <dt className="text-xs text-muted-foreground">
+          {t.stop}
+          {signal.status === "stopped" || signal.stoppedLater ? " ✕" : ""}
+        </dt>
+        <dd className="mt-1 text-sm font-semibold">
+          <Num>{formatPrice(signal.stop)}</Num>
+        </dd>
+        <dd className="text-xs text-muted-foreground">
+          <Num>R {formatPrice(Math.abs(signal.entry - signal.stop))}</Num>
+        </dd>
+      </div>
+      {[0, 1, 2].map((index) => {
+        const target = signal.targets[index];
+        const reached = Boolean(target) && signal.tpHit > index;
+        return (
+          <div key={`${signal.id}-tp-${index}`} className="rounded-xl bg-card px-2 py-2">
+            <dt className="text-xs text-muted-foreground">
+              {t.tp} {index + 1}
+              {reached ? " ✅" : ""}
+            </dt>
+            <dd className="mt-1 text-sm font-semibold">
+              <Num>{target ? formatPrice(target.price) : "—"}</Num>
+            </dd>
+            <dd className="text-xs text-muted-foreground">
+              {target ? (
+                <>
+                  <Num>1:{target.rr.toFixed(2)}</Num>
+                  {" · "}
+                  {target.source === "r" ? t.rBased : t.fromLiquidity}
+                </>
+              ) : (
+                t.noTargetSlot
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }
 
 export function SignalsPanel({ analysis }: { analysis: Analysis }) {
   const { t, lang } = useI18n();
-  const nowSec = Math.floor(useNow(15_000) / 1000);
-  const signal = nowSec > 0 ? signalFocus(analysis.signals, nowSec) : null;
-  const collapsed = signal ? [0, 1, 2].filter((index) => signal.tpHit > index && !targetStillMarked(signal, index, nowSec)) : [];
-  const boxes = signal ? [0, 1, 2].filter((index) => !collapsed.includes(index)) : [];
+  const open = chartSignal(analysis.signals);
+  const history = analysis.signals.filter((signal) => signal !== open).slice(0, 10);
   return (
     <section id="signals" className="rounded-3xl border border-border bg-card p-4">
       <h2 className="text-base font-semibold">{t.signalsTitle}</h2>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">{t.signalRule}</p>
-      {signal === null ? (
-        <p className="mt-4 text-sm text-muted-foreground">{analysis.signals.length ? t.noOpenSignal : t.emptySignals}</p>
+      {open === null && history.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">{t.emptySignals}</p>
       ) : (
-        <ul className="mt-3 space-y-3">
-          <li key={signal.id} className="rounded-2xl bg-background px-3 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={signal.direction === "buy" ? "secondary" : "destructive"}>
-                {signal.direction === "buy" ? t.buy : t.sell}
-              </Badge>
-              <Badge variant="outline">{signalStatusLabel(signal.status, t)}</Badge>
-              <span className="text-sm font-medium">{t.sessions[signal.session]}</span>
-              <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
-            </div>
-            <p className="mt-2 text-sm">{signalReason(signal, lang)}</p>
-            {collapsed.length ? (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {collapsed.map((index) => (
-                  <TargetCell key={`${signal.id}-chip-${index}`} signal={signal} index={index} nowSec={nowSec} />
+        <div className="mt-3 space-y-4">
+          {open ? (
+            <article className="rounded-2xl bg-background px-3 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <SideWord direction={open.direction} />
+                <Badge variant="outline">{signalStatusLabel(open.status, t)}</Badge>
+                <span className="text-sm font-medium">{t.sessions[open.session]}</span>
+                <Num className="text-xs text-muted-foreground">{formatMichigan(open.time, true)}</Num>
+              </div>
+              <p className="mt-2 text-sm">{signalReason(open, lang)}</p>
+              <SignalLevels signal={open} />
+            </article>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t.noOpenSignal}</p>
+          )}
+          {history.length ? (
+            <div>
+              <h3 className="text-sm font-medium text-muted-foreground">{t.signalHistory}</h3>
+              <ul className="mt-2 space-y-3">
+                {history.map((signal) => (
+                  <li key={signal.id} className="rounded-2xl border border-border/70 px-3 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SideWord direction={signal.direction} />
+                      <Badge variant="outline">{signalStatusLabel(signal.status, t)}</Badge>
+                      <span className="text-sm font-medium">{t.sessions[signal.session]}</span>
+                      <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
+                    </div>
+                    <SignalLevels signal={signal} />
+                    {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}
+                  </li>
                 ))}
-              </div>
-            ) : null}
-            <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <div className="rounded-xl bg-card px-2 py-2">
-                <dt className="text-xs text-muted-foreground">{t.entry}</dt>
-                <dd className="mt-1 text-sm font-semibold">
-                  <Num>{formatPrice(signal.entry)}</Num>
-                </dd>
-              </div>
-              <div className="rounded-xl bg-card px-2 py-2">
-                <dt className="text-xs text-muted-foreground">
-                  {t.stop}
-                  {signal.status === "stopped" || signal.stoppedLater ? " ✕" : ""}
-                </dt>
-                <dd className="mt-1 text-sm font-semibold">
-                  <Num>{formatPrice(signal.stop)}</Num>
-                </dd>
-                <dd className="text-xs text-muted-foreground">
-                  <Num>R {formatPrice(Math.abs(signal.entry - signal.stop))}</Num>
-                </dd>
-              </div>
-              {boxes.map((index) => (
-                <TargetCell key={`${signal.id}-tp-${index}`} signal={signal} index={index} nowSec={nowSec} />
-              ))}
-            </dl>
-            {signal.stoppedLater ? <p className="mt-2 text-xs text-muted-foreground">{t.stoppedLater}</p> : null}
-          </li>
-        </ul>
+              </ul>
+            </div>
+          ) : null}
+        </div>
       )}
     </section>
   );
