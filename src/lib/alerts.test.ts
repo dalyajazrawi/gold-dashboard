@@ -53,6 +53,13 @@ test("a repeated stop or a lower target count does not alert", () => {
   assert.deepEqual(stopped.alerts, []);
 });
 
+test("a new signal id alerts once and a refresh of the same id does not", () => {
+  const first = diffHits([{ id: "old", tpHit: 0, stopHit: false }], [{ id: "old", tpHit: 0, stopHit: false }, { id: "liq-sell", tpHit: 0, stopHit: false }]);
+  assert.deepEqual(first.alerts, [{ kind: "entry", id: "liq-sell" }]);
+  const again = diffHits(first.next, first.next);
+  assert.deepEqual(again.alerts, []);
+});
+
 test("extending to TP4 alerts once", () => {
   const seen = [{ id: "europe-buy", tpHit: 3, stopHit: false, extended: false }];
   const next = diffHits(seen, [{ id: "europe-buy", tpHit: 3, stopHit: false, extended: true }]);

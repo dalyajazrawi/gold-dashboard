@@ -26,7 +26,7 @@ import type { Layers } from "@/lib/layers";
 import type { Analysis, Candle } from "@/lib/market/types";
 import { tradingDayId } from "@/lib/market/time";
 import { CandleCountdown } from "./candle-countdown";
-import { ChartOverlay, type Band, type GlowLabel, type Shade } from "./chart-overlay";
+import { ChartOverlay, type Band, type ConfirmMark, type GlowLabel, type Shade } from "./chart-overlay";
 
 export type ChartHandle = {
   fit: () => void;
@@ -57,6 +57,8 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
   entry: string;
   stop: string;
   tp: string;
+  confirmUp: string;
+  confirmDown: string;
 }) {
   const shades: Shade[] = [];
   const bands: Band[] = [];
@@ -184,6 +186,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
   }
   const lines: { price: number; color: string; title: string; style: LineStyle; width: 1 | 2 }[] = [];
   const glow: GlowLabel[] = [];
+  const marks: ConfirmMark[] = [];
   if (layers.signals) {
     const signal = chartSignal(analysis.signals);
     if (signal && price !== null) {
@@ -201,6 +204,17 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       };
       addLine(signal.entry, "", "#e0b15a", LineStyle.Solid, 2);
       glow.push({ price: signal.entry, lead: labels.entry, word: side, color: buy ? BUY : SELL });
+      if (signal.kind === "liqSweep") {
+        const text = buy ? labels.confirmUp : labels.confirmDown;
+        marks.push({ time: signal.time, price: signal.entry, text, color: buy ? BUY : SELL });
+        markers.push({
+          time: signal.time as UTCTimestamp,
+          position: buy ? "belowBar" : "aboveBar",
+          color: buy ? BUY : SELL,
+          shape: "circle",
+          text,
+        });
+      }
       addLine(signal.stop, labels.stop, "#ff8b7a", LineStyle.Dashed, 1);
       signal.targets.forEach((target, index) => {
         const marked = signal.tpHit > index;
@@ -245,7 +259,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
       width: 1,
     });
   }
-  return { shades, bands, markers, lines, glow, vwap: layers.vwap ? analysis.vwap : [] };
+  return { shades, bands, markers, lines, glow, marks, vwap: layers.vwap ? analysis.vwap : [] };
 }
 
 export const ChartView = forwardRef<
@@ -421,6 +435,8 @@ export const ChartView = forwardRef<
         entry: t.entry,
         stop: t.stop,
         tp: t.tp,
+        confirmUp: t.confirmUp,
+        confirmDown: t.confirmDown,
       });
       const times = candles.map((candle) => candle.time);
       const timeSet = new Set(times);
@@ -460,6 +476,7 @@ export const ChartView = forwardRef<
         candles.map((candle) => ({ time: candle.time })),
         fontRef.current,
         drawn.glow,
+        drawn.marks,
       );
     }, [analysis, layers, lang, t, candles]);
 

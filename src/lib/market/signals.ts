@@ -1,4 +1,5 @@
-import { readStructure } from "./structure";
+import { atr } from "./candles";
+import { detectSwings, readStructure } from "./structure";
 import { windowsAround } from "./time";
 import type {
   Candle,
@@ -288,9 +289,10 @@ function orbOf(candles: Candle[], start: number) {
 function makeSignal(
   partial: Omit<Signal, "tpHit" | "targetHitAt" | "status" | "stoppedLater" | "exitTime" | "stopHitAt">,
   candles: Candle[],
+  minRisk = TIGHT_STOP,
 ): Signal | null {
   const risk = Math.abs(partial.entry - partial.stop);
-  if (risk + 1e-6 < TIGHT_STOP) return null;
+  if (risk + 1e-6 < minRisk) return null;
   if (partial.direction === "buy" && !(partial.stop < partial.entry)) return null;
   if (partial.direction === "sell" && !(partial.stop > partial.entry)) return null;
   if (!partial.targets.length) return null;
@@ -418,7 +420,200 @@ export function buildSignals(input: {
   }
 
   const structure = readStructure(candles, 3);
-  return signals.map((signal) => extendSignal(signal, candles, structure.events, structure.swings, input.levels, input.vwap ?? [])).sort((a, b) => b.time - a.time);
+  signals.push(...liquiditySweepReversals(candles, input, structure.swings));
+  return signals
+    .map((signal) => extendSignal(signal, candles, structure.events, structure.swings, input.levels, input.vwap ?? []))
+    .sort((a, b) => b.time - a.time);
+}
+
+const STRETCH_ATR = 2;
+const SWEEP_GAP = 6;
+
+type PriceZone = { low: number; high: number; time: number };
+
+function causalEquilibrium(swings: Swing[], index: number) {
+  let high: number | null = null;
+  let low: number | null = null;
+  for (const swing of swings) {
+    if (swing.index + 3 > index) continue;
+    if (swing.kind === "high") high = swing.price;
+    else low = swing.price;
+  }
+  if (high === null || low === null || !(high > low)) return null;
+  return (high + low) / 2;
+}
+
+function roundLevelNear(price: number) {
+  const round = Math.round(price / 10) * 10;
+  return Math.abs(round - price) <= 3 ? round : null;
+}
+
+function strongZones(input: { levels: LiquidityLevel[]; gaps: Gap[]; zones: Zone[] }, candles: Candle[], swings: Swing[], index: number, direction: "buy" | "sell", eq: number): PriceZone[] {
+  const time = candles[index].time;
+  const zones: PriceZone[] = [];
+  const premium = direction === "sell";
+  for (const gap of causalBands(candles, index)) {
+    const ce = (gap.low + gap.high) / 2;
+    if (premium ? ce > eq : ce < eq) zones.push(gap);
+  }
+  for (const gap of input.gaps) {
+    if (gap.start >= time) continue;
+    const ce = (gap.low + gap.high) / 2;
+    if (premium ? ce > eq : ce < eq) zones.push({ low: gap.low, high: gap.high, time: gap.start });
+  }
+  const highKinds = new Set<LiquidityLevel["kind"]>(["sessionHigh", "pdh", "eqHigh", "h4High"]);
+  const lowKinds = new Set<LiquidityLevel["kind"]>(["sessionLow", "pdl", "eqLow", "h4Low"]);
+  for (const level of input.levels) {
+    if (level.formedAt >= time) continue;
+    const wanted = premium ? highKinds.has(level.kind) : lowKinds.has(level.kind);
+    if (!wanted) continue;
+    if (premium ? level.price <= eq : level.price >= eq) continue;
+    zones.push({ low: level.price, high: level.price, time: level.formedAt });
+  }
+  for (const swing of swings) {
+    if (swing.index + 3 > index) continue;
+    if (premium && swing.kind === "high" && swing.price > eq) zones.push({ low: swing.price, high: swing.price, time: swing.time });
+    if (!premium && swing.kind === "low" && swing.price < eq) zones.push({ low: swing.price, high: swing.price, time: swing.time });
+  }
+  const withRounds = [...zones];
+  for (const zone of zones) {
+    const round = roundLevelNear(zone.high);
+    if (round !== null && (premium ? round > eq : round < eq)) withRounds.push({ low: round, high: round, time: zone.time });
+  }
+  return withRounds;
+}
+
+function causalBands(candles: Candle[], index: number): PriceZone[] {
+  const raw: { dir: "up" | "down"; low: number; high: number; time: number; index: number }[] = [];
+  for (let cursor = 2; cursor <= index; cursor += 1) {
+    if (!candles[cursor].closed) continue;
+    const left = candles[cursor - 2];
+    const right = candles[cursor];
+    if (right.low > left.high) raw.push({ dir: "up", low: left.high, high: right.low, time: right.time, index: cursor });
+    else if (right.high < left.low) raw.push({ dir: "down", low: right.high, high: left.low, time: right.time, index: cursor });
+  }
+  const bands: PriceZone[] = raw.map((gap) => ({ low: gap.low, high: gap.high, time: gap.time }));
+  for (let left = 0; left < raw.length; left += 1) {
+    for (let right = left + 1; right < raw.length && raw[right].index - raw[left].index <= 30; right += 1) {
+      if (raw[left].dir === raw[right].dir) continue;
+      const low = Math.max(raw[left].low, raw[right].low);
+      const high = Math.min(raw[left].high, raw[right].high);
+      if (high - low > 0.2) bands.push({ low, high, time: raw[right].time });
+    }
+  }
+  return bands;
+}
+
+function latestHigherLow(candles: Candle[], index: number): { price: number; origin: number } | null {
+  const lows = detectSwings(candles, 1).filter((swing) => swing.kind === "low" && swing.index + 1 < index && swing.index > index - 24);
+  for (let cursor = lows.length - 1; cursor >= 1; cursor -= 1) {
+    if (lows[cursor].price > lows[cursor - 1].price) return { price: lows[cursor].price, origin: lows[cursor - 1].price };
+  }
+  return null;
+}
+
+function latestLowerHigh(candles: Candle[], index: number): { price: number; origin: number } | null {
+  const highs = detectSwings(candles, 1).filter((swing) => swing.kind === "high" && swing.index + 1 < index && swing.index > index - 24);
+  for (let cursor = highs.length - 1; cursor >= 1; cursor -= 1) {
+    if (highs[cursor].price < highs[cursor - 1].price) return { price: highs[cursor].price, origin: highs[cursor - 1].price };
+  }
+  return null;
+}
+
+function liquiditySweepReversals(
+  candles: Candle[],
+  input: { levels: LiquidityLevel[]; gaps: Gap[]; zones: Zone[]; nowSec: number; range?: DealingRange | null; vwap?: VwapPoint[]; orbs?: Orb[] },
+  swings: Swing[],
+) {
+  const found: Signal[] = [];
+  let lastSell = -SWEEP_GAP;
+  let lastBuy = -SWEEP_GAP;
+  for (let index = 20; index < candles.length; index += 1) {
+    const candle = candles[index];
+    if (!candle.closed) continue;
+    const eq = causalEquilibrium(swings, index);
+    if (eq === null) continue;
+    const volatility = atr(candles.slice(0, index + 1));
+    if (!(volatility > 0)) continue;
+    if (index - lastSell >= SWEEP_GAP) {
+      const signal = confirmedSweep(candles, input, swings, index, "sell", eq, volatility);
+      if (signal) {
+        found.push(signal);
+        lastSell = index + SWEEP_GAP;
+      }
+    }
+    if (index - lastBuy >= SWEEP_GAP) {
+      const signal = confirmedSweep(candles, input, swings, index, "buy", eq, volatility);
+      if (signal) {
+        found.push(signal);
+        lastBuy = index + SWEEP_GAP;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Confirmation is two closed candles. The first rejects the sweep.
+ * A later candle must then close through the nearest higher-low (sells)
+ * or lower-high (buys). The entry is that second candle. One candle doing
+ * both jobs is not enough.
+ */
+function confirmedSweep(
+  candles: Candle[],
+  input: { levels: LiquidityLevel[]; gaps: Gap[]; zones: Zone[]; nowSec: number; range?: DealingRange | null; vwap?: VwapPoint[]; orbs?: Orb[] },
+  swings: Swing[],
+  index: number,
+  direction: "buy" | "sell",
+  eq: number,
+  volatility: number,
+) {
+  const rejection = candles[index];
+  const zones = strongZones(input, candles, swings, index, direction, eq);
+  const swept = zones.find((zone) => (direction === "sell" ? rejection.high > zone.high : rejection.low < zone.low));
+  if (!swept) return null;
+  const rejected = direction === "sell" ? rejection.close < swept.high : rejection.close > swept.low;
+  if (!rejected) return null;
+  const sweptLevel = direction === "sell" ? swept.high : swept.low;
+  for (let cursor = index + 1; cursor < Math.min(candles.length, index + 7); cursor += 1) {
+    const confirm = candles[cursor];
+    if (!confirm.closed) return null;
+    const pivot = direction === "sell" ? latestHigherLow(candles, cursor) : latestLowerHigh(candles, cursor);
+    if (!pivot) continue;
+    const broke = direction === "sell" ? confirm.close < pivot.price : confirm.close > pivot.price;
+    const stillOut = direction === "sell" ? confirm.close < sweptLevel : confirm.close > sweptLevel;
+    if (!broke || !stillOut) continue;
+    const slice = candles.slice(index, cursor + 1);
+    const extreme = direction === "sell" ? Math.max(...slice.map((item) => item.high)) : Math.min(...slice.map((item) => item.low));
+    const stretched = Math.abs(extreme - eq) >= STRETCH_ATR * volatility || Math.abs(extreme - pivot.origin) >= STRETCH_ATR * volatility;
+    if (!stretched) return null;
+    const buffer = Math.max(0.5, volatility * 0.15);
+    const stop = money(direction === "sell" ? extreme + buffer : extreme - buffer);
+    const targets = selectTargets(chartAnchors(input, direction, confirm.close), direction, confirm.close, stop);
+    return makeSignal(
+      {
+        id: `liq-${direction}-${rejection.time}`,
+        session: sessionAt(confirm.time, input.nowSec),
+        direction,
+        kind: "liqSweep",
+        time: confirm.time,
+        entry: confirm.close,
+        stop,
+        targets,
+        trend: direction === "buy" ? "down" : "up",
+      },
+      candles,
+      1,
+    );
+  }
+  return null;
+}
+
+function sessionAt(time: number, nowSec: number): SessionId {
+  const windows = windowsAround(Math.max(time, nowSec), 3, 1)
+    .filter((window) => time >= window.start && time < window.end)
+    .sort((a, b) => b.start - a.start);
+  return windows[0]?.id ?? "usMorning";
 }
 
 const LIQUIDITY_KINDS = new Set<LiquidityLevel["kind"]>(["pdh", "pdl", "sessionHigh", "sessionLow", "h4High", "h4Low", "eqHigh", "eqLow"]);

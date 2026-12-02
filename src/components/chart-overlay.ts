@@ -39,6 +39,13 @@ export type GlowLabel = {
   color: string;
 };
 
+export type ConfirmMark = {
+  time: number;
+  price: number;
+  text: string;
+  color: string;
+};
+
 export class ChartOverlay implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
   private series: ISeriesApi<"Candlestick", Time> | null = null;
@@ -47,6 +54,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private bands: Band[] = [];
   private candles: CandleTime[] = [];
   private glow: GlowLabel[] = [];
+  private marks: ConfirmMark[] = [];
   private font = "12px sans-serif";
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
 
@@ -74,12 +82,13 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     return this.paneViewsCache;
   }
 
-  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = []) {
+  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = [], marks: ConfirmMark[] = []) {
     this.shades = shades;
     this.bands = bands;
     this.candles = candles;
     this.font = font;
     this.glow = glow;
+    this.marks = marks;
     this.requestUpdate?.();
   }
 
@@ -133,6 +142,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       }
       if (!behind) {
         for (const tag of this.glow) this.glowLabel(ctx, tag, width);
+        for (const mark of this.marks) this.confirmMark(ctx, mark);
       }
       ctx.restore();
     });
@@ -209,6 +219,23 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.shadowBlur = 0;
     ctx.fillStyle = "#e0b15a";
     ctx.fillText(`${tag.lead} `, right - wordWidth, y);
+    ctx.restore();
+  }
+
+  private confirmMark(ctx: CanvasRenderingContext2D, mark: ConfirmMark) {
+    const series = this.series;
+    if (!series) return;
+    const x = this.xOf(mark.time);
+    const y = series.priceToCoordinate(mark.price);
+    if (x === null || y === null) return;
+    ctx.save();
+    ctx.font = this.font;
+    ctx.textBaseline = "bottom";
+    ctx.textAlign = "center";
+    ctx.shadowColor = mark.color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = mark.color;
+    ctx.fillText(mark.text, x, y - 8);
     ctx.restore();
   }
 
