@@ -125,7 +125,7 @@ export type LiqBox = {
   reason: "range" | "equalHighs" | "equalLows";
 };
 
-export type SignalKind = "orb" | "sweep" | "retest" | "reversal";
+export type SignalKind = "orb" | "sweep" | "retest";
 export type SignalStatus = "active" | "target" | "stopped" | "unclear";
 
 export type SignalTarget = {
