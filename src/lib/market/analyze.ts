@@ -99,6 +99,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     zones,
     gaps,
     events: structure.events,
+    htfEvents: htfEnough ? htfStructure.events : [],
     nowSec,
     range,
     vwap,

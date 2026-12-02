@@ -13,7 +13,7 @@ import {
   targetOnChart,
   tradeFinished,
 } from "./signals";
-import type { Candle, LiquidityLevel, Signal } from "./types";
+import type { Candle, LiquidityLevel, Signal, StructureEvent } from "./types";
 
 function candle(time: number, open: number, high: number, low: number, close: number, closed = true): Candle {
   return { time, open, high, low, close, volume: 1, closed };
@@ -279,6 +279,99 @@ test("the open signal keeps every target line, and a finished trade leaves the c
     status: "target",
   });
   assert.equal(chartSignal([completed]), null);
+});
+
+test("a liquidity zone can trigger after the open, and again after a stop", () => {
+  const rows: Candle[] = [];
+  const push = (open: number, high: number, low: number, close: number) => {
+    rows.push(candle(asia + rows.length * 300, open, high, low, close));
+  };
+  for (let index = 0; index < 26; index += 1) push(100, 102, 99, 101);
+  push(101, 104, 100.5, 103);
+  push(103, 105, 102, 104);
+  push(104, 104.5, 102, 103);
+  push(103, 103.5, 101, 102);
+  push(102, 106, 99, 105.5);
+  const levels = [level({ id: "eq", price: 99.5, side: "sell", kind: "eqLow", formedAt: asia + 20 * 300 })];
+  const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
+  const down: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "down", level: 100 }];
+  const buy = buildSignals({
+    fine: rows,
+    levels,
+    zones: [],
+    gaps: [],
+    events: up,
+    htfEvents: up,
+    nowSec: rows[rows.length - 1].time + 60,
+  }).find((signal) => signal.kind === "zone");
+  assert.equal(buy?.direction, "buy");
+  assert.equal(buy?.time, rows[rows.length - 1].time);
+  assert.equal(buy?.entry, 105.5);
+  assert.ok((buy?.stop ?? 0) < 99);
+
+  const against = buildSignals({
+    fine: rows,
+    levels,
+    zones: [],
+    gaps: [],
+    events: down,
+    htfEvents: down,
+    nowSec: rows[rows.length - 1].time + 60,
+  });
+  assert.equal(against.some((signal) => signal.kind === "zone"), false);
+
+  const stopped = [
+    ...rows,
+    candle(asia + rows.length * 300, 105.5, 106, 94, 96),
+    candle(asia + (rows.length + 1) * 300, 96, 100, 95, 99),
+    candle(asia + (rows.length + 2) * 300, 99, 103, 98, 102),
+    candle(asia + (rows.length + 3) * 300, 102, 102.5, 99, 100),
+    candle(asia + (rows.length + 4) * 300, 100, 104, 97, 103.5),
+  ];
+  const again = buildSignals({
+    fine: stopped,
+    levels: [...levels, level({ id: "pdl", price: 98, side: "sell", kind: "pdl", formedAt: asia + 20 * 300 })],
+    zones: [],
+    gaps: [],
+    events: up,
+    htfEvents: up,
+    nowSec: stopped[stopped.length - 1].time + 60,
+  }).filter((signal) => signal.kind === "zone");
+  assert.equal(again.length, 2);
+  assert.equal(again[1]?.status, "stopped");
+  assert.equal(again[0]?.entry, 103.5);
+  assert.equal(again[0]?.status, "active");
+});
+
+test("a counter-trend sell is allowed from a strong premium level", () => {
+  const rows: Candle[] = [];
+  const push = (open: number, high: number, low: number, close: number) => {
+    rows.push(candle(asia + rows.length * 300, open, high, low, close));
+  };
+  for (let index = 0; index < 18; index += 1) push(100, 102, 98, 100);
+  push(100, 112, 99, 111);
+  push(111, 112, 108, 109);
+  push(109, 110, 107, 108);
+  push(108, 109, 90, 91);
+  push(91, 100, 90, 99);
+  push(99, 108, 98, 107);
+  push(107, 109, 108, 108.5);
+  push(108.5, 109, 106, 107);
+  push(107, 109, 108, 108.5);
+  push(108.5, 113, 105, 105.5);
+  const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
+  const sell = buildSignals({
+    fine: rows,
+    levels: [level({ id: "pdh", price: 110, side: "buy", kind: "pdh", formedAt: asia - 60 })],
+    zones: [],
+    gaps: [],
+    events: up,
+    htfEvents: up,
+    nowSec: rows[rows.length - 1].time + 60,
+  }).find((signal) => signal.kind === "zone");
+  assert.equal(sell?.direction, "sell");
+  assert.equal(sell?.entry, 105.5);
+  assert.ok((sell?.stop ?? 0) > 113);
 });
 
 test("a shifted window and a live wick keep the same open signal", () => {
