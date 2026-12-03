@@ -21,6 +21,7 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { formatMichigan } from "@/lib/format";
 import { useI18n, levelShort } from "@/lib/i18n";
+import { visibleGaps, visibleOrbs, visibleZones } from "@/lib/market/display";
 import { chartSignal } from "@/lib/market/signals";
 import { preferTargetLabels } from "@/lib/market/target-labels";
 import type { Layers } from "@/lib/layers";
@@ -47,7 +48,7 @@ function nearPrice(price: number, high: number, low: number) {
   return top >= price - limit && bottom <= price + limit;
 }
 
-function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
+function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar" | "en", labels: {
   breakout: string;
   breakdown: string;
   rangeBox: string;
@@ -92,7 +93,9 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
     }
   }
   if (layers.zones) {
-    for (const zone of analysis.zones) {
+    const open = chartSignal(analysis.signals);
+    const pins = open ? [open.entry, open.stop, ...open.targets.map((target) => target.price)] : [];
+    for (const zone of visibleZones(analysis.zones, candles, price, pins)) {
       if (!closeEnough(zone.high, zone.low)) continue;
       const demand = zone.kind === "demand";
       const reversal = zone.kind === "reversal";
@@ -107,7 +110,7 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
     }
   }
   if (layers.gaps || layers.ce) {
-    for (const gap of analysis.gaps) {
+    for (const gap of visibleGaps(analysis.gaps, candles)) {
       if (!closeEnough(gap.high, gap.low)) continue;
       const showFill = layers.gaps;
       shades.push({
@@ -131,11 +134,10 @@ function scene(analysis: Analysis, layers: Layers, lang: "ar" | "en", labels: {
     }
   }
   if (layers.orb || layers.ce) {
-    for (const orb of analysis.orbs) {
-      const today = orb.start >= (analysis.day.date ? Date.parse(`${analysis.day.date}T00:00:00Z`) / 1000 : 0);
+    for (const orb of visibleOrbs(analysis.orbs, analysis.priceTime ?? last)) {
       shades.push({
         t1: orb.start,
-        t2: today ? last : orb.end,
+        t2: last,
         p1: orb.high,
         p2: orb.low,
         fill: layers.orb ? "rgba(45, 212, 191, 0.13)" : "rgba(0,0,0,0)",
@@ -431,7 +433,7 @@ export const ChartView = forwardRef<
     }, [candles, timeframe]);
 
     useEffect(() => {
-      const drawn = scene(analysis, layers, lang, {
+      const drawn = scene(analysis, candles, layers, lang, {
         breakout: t.breakout,
         breakdown: t.breakdown,
         rangeBox: t.rangeBox,
