@@ -195,7 +195,7 @@ const ar: Copy = {
   extendBanner: "الترند مستمر — كمل للهدف الرابع",
   trailStop: "وقف متحرك عند الهدف 2",
   trailExit: "الهدف الثالث + خروج متحرك",
-  signalRule: "سحب السيولة على 5 دقائق. الدخول أول إغلاق دقيقة يعكس فجوة، أو إعادة اختبار تلك الفجوة قرب الطرف. إذا كانت المسافة من الدخول إلى الوقف أكثر من 4 دولارات تُهمل الإشارة، في كل أنواع الدخول.",
+  signalRule: "المناطق على 15 و5 دقائق: قمم وقيعان، قيعان وقمم متساوية، كتل أوامر، وفجوات. لا دخول في الفراغ بين منطقتين، ولا شراء عند قمة ولا بيع عند قاع. الدخول الوحيد: سحب سيولة أو لمس منطقة ثم كسر هيكل على الدقيقة مع إغلاق الشمعة. النطاق الذي يفشل كسره يُشترى عند كسره للأعلى، والعكس عند القمة. الوقف خلف الذيل بين 2.5 و3.5 دولار، ويُلغى إذا بعد عن الدخول أكثر من 4 دولارات.",
   rBased: "مضاعف R",
   fromLiquidity: "منطقة",
   buy: "شراء",
@@ -346,7 +346,7 @@ const en: Copy = {
   extendBanner: "Trend still running — continue to target four",
   trailStop: "Stop trailed to TP2",
   trailExit: "TP3 + trailing exit",
-  signalRule: "The sweep is read on the 5-minute chart. Entry is the first closed 1-minute gap inversion, or a retest of that reversal gap. Every entry, including an opening sweep, is ignored when the stop is more than $4 from the entry.",
+  signalRule: "Zones are 15-minute and 5-minute swings, equal highs and lows, order blocks, and gaps. There is no entry in the empty middle, no buy at a high, and no sell at a low. The only entry is a liquidity sweep or a zone touch, then a 1-minute structure break that closes. A range that fails one side is traded on the break of the other side. The stop sits $2.50–$3.50 past the wick, and the signal is cancelled if that is more than $4 from the entry.",
   rBased: "R multiple",
   fromLiquidity: "Zone",
   buy: "Buy",
@@ -579,7 +579,7 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
   }
 }
 
-export function signalReason(signal: Pick<Signal, "kind" | "direction" | "session" | "trend" | "retest">, lang: Lang): string {
+export function signalReason(signal: Pick<Signal, "kind" | "direction" | "session" | "trend" | "retest" | "trigger">, lang: Lang): string {
   const session = copy[lang].sessions[signal.session];
   const trend =
     signal.trend === "up"
@@ -599,9 +599,25 @@ export function signalReason(signal: Pick<Signal, "kind" | "direction" | "sessio
       : `${session} opening-range breakout ${signal.direction === "buy" ? "up" : "down"}, ${trend}`;
   }
   if (signal.kind === "zone") {
+    const via =
+      signal.trigger === "ob"
+        ? lang === "ar"
+          ? "لمس كتلة أوامر"
+          : "an order-block touch"
+        : signal.trigger === "fvg"
+          ? lang === "ar"
+            ? "لمس فجوة"
+            : "a gap touch"
+          : signal.trigger === "consolidation"
+            ? lang === "ar"
+              ? "كسر نطاق بعد فشل"
+              : "a range break after a failed side"
+            : lang === "ar"
+              ? "سحب سيولة"
+              : "a liquidity sweep";
     return lang === "ar"
-      ? `${signal.direction === "buy" ? "شراء" : "بيع"} من منطقة سيولة بعد انعكاس فجوة قريبة، ${trend}`
-      : `${signal.direction === "buy" ? "Buy" : "Sell"} at a liquidity zone after a nearby gap inversion, ${trend}`;
+      ? `${signal.direction === "buy" ? "شراء" : "بيع"} بعد ${via} ثم كسر هيكل على الدقيقة، ${trend}`
+      : `${signal.direction === "buy" ? "Buy" : "Sell"} after ${via}, then a 1-minute structure break, ${trend}`;
   }
   if (signal.kind === "sweep") {
     if (lang === "ar") {

@@ -38,7 +38,7 @@ import type { MarketBundle, Signal, Timeframe } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
 
 const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1H", "4H"];
-const SIGNAL_MEMORY = "sikka-open-signals-v11";
+const SIGNAL_MEMORY = "sikka-open-signals-v13";
 
 function readRememberedSignals(): Signal[] {
   try {

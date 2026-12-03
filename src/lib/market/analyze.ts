@@ -1,5 +1,6 @@
 import { closedCandles, dayStats, latestCandle, pivotFor, previousDay, resampleUtcDays, validCandle } from "./candles";
-import { buildGaps, buildZones, lastTrendChange } from "./gaps";
+import { chartZones } from "./entries";
+import { buildGaps, lastTrendChange } from "./gaps";
 import {
   buildBoxes,
   buildJournal,
@@ -69,7 +70,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     day.changePct = day.open !== 0 ? ((price - day.open) / day.open) * 100 : null;
   }
   const prev = previousDay(fine, day.date);
-  const zones = buildZones(chart, structure);
+  const zones = chartZones(fine.length ? fine : chart);
   const gaps = price !== null ? buildGaps(chart, structure.atr, price) : [];
   const vwapAll = sessionVwap(chart);
   const todayKey = day.date;

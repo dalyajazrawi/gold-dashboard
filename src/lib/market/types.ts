@@ -163,7 +163,7 @@ export type Signal = {
   /** How an extended trade ended. Absent while the extension is still open. */
   extensionExit?: "trail" | "tp4";
   /** What confirmed a zone entry. */
-  trigger?: "ifvg" | "choch" | "retest";
+  trigger?: "sweep" | "ob" | "fvg" | "consolidation" | "ifvg" | "choch" | "retest" | "reclaim";
 };
 
 export type JournalEntry = {
@@ -234,7 +234,7 @@ export type Analysis = {
   targetsHit: number;
   signals: Signal[];
   /** Zone setups ignored because the stop would be more than $4 from the entry. */
-  zoneSkips?: { time: number; direction: "buy" | "sell"; trigger: "ifvg" | "choch" | "retest" | "orb" | "sweep"; entry: number; stop: number; distance: number; reason: "stop" | "trend" }[];
+  zoneSkips?: { time: number; direction: "buy" | "sell"; trigger: "sweep" | "ob" | "fvg" | "consolidation" | "ifvg" | "choch" | "retest" | "reclaim" | "orb"; entry: number; stop: number; distance: number; reason: "stop" | "trend" }[];
   day: DayStats;
   prevDay: PrevDay | null;
   price: number | null;
