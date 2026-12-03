@@ -99,7 +99,7 @@ test("missing liquidity falls back to the R multiple", () => {
   );
 });
 
-test("an opening-range close becomes a buy and keeps a wide stop", () => {
+test("an opening-range break wider than $4 is not taken", () => {
   const candles = [
     candle(asia, 3628, 3632, 3624, 3630),
     candle(asia + 300, 3630, 3636, 3626, 3634),
@@ -119,58 +119,53 @@ test("an opening-range close becomes a buy and keeps a wide stop", () => {
     events: [],
     nowSec: asia + 1200,
   });
-  const orb = signals.find((signal) => signal.kind === "orb");
-  assert.ok(orb);
-  assert.equal(orb?.entry, 3648);
-  assert.equal(orb?.stop, 3624);
-  assert.deepEqual(
-    orb?.targets.map((target) => target.price),
-    [3678, 3710],
-  );
-  assert.ok(orb?.targets.every((target) => target.source === "liquidity"));
+  assert.equal(signals.some((signal) => signal.kind === "orb"), false);
 });
 
 test("a later tag of a spaced target is a hit, and a stop first is a stop", () => {
   const base = [
-    candle(asia, 3628, 3632, 3624, 3630),
-    candle(asia + 300, 3630, 3636, 3626, 3634),
-    candle(asia + 600, 3634, 3635, 3628, 3632),
-    candle(asia + 900, 3636, 3652, 3634, 3648),
+    candle(asia, 100, 101, 99.5, 100.2),
+    candle(asia + 300, 100.2, 101.2, 99.6, 100.5),
+    candle(asia + 600, 100.5, 101.1, 99.7, 100.3),
+    candle(asia + 900, 100.3, 102.2, 100.2, 101.8),
   ];
   const hit = buildSignals({
-    fine: [...base, candle(asia + 1200, 3648, 3680, 3644, 3679)],
+    fine: [...base, candle(asia + 1200, 101.8, 106, 101.6, 105)],
     levels: [],
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1500,
   });
-  assert.equal(hit[0]?.targets[0].price, 3672);
-  assert.equal(hit[0]?.status, "target");
-  assert.equal(hit[0]?.tpHit, 1);
-  assert.equal(hit[0]?.targetHitAt[0], asia + 1200);
+  const orb = hit.find((signal) => signal.kind === "orb");
+  assert.ok(orb);
+  assert.ok(Math.abs(orb.entry - orb.stop) <= 4);
+  assert.equal(orb.status, "target");
+  assert.equal(orb.tpHit, 1);
+  assert.equal(orb.targetHitAt[0], asia + 1200);
 
   const stopped = buildSignals({
-    fine: [...base, candle(asia + 1200, 3648, 3655, 3620, 3625)],
+    fine: [...base, candle(asia + 1200, 101.8, 102, 99, 99.2)],
     levels: [],
     zones: [],
     gaps: [],
     events: [],
     nowSec: asia + 1500,
   });
-  assert.equal(stopped[0]?.status, "stopped");
-  assert.equal(stopped[0]?.tpHit, 0);
-  assert.equal(stopped[0]?.stopHitAt, asia + 1200);
+  const stoppedOrb = stopped.find((signal) => signal.kind === "orb");
+  assert.equal(stoppedOrb?.status, "stopped");
+  assert.equal(stoppedOrb?.tpHit, 0);
+  assert.equal(stoppedOrb?.stopHitAt, asia + 1200);
 });
 
 test("a candle that touches the stop and the target is not called either", () => {
   const signals = buildSignals({
     fine: [
-      candle(asia, 3628, 3632, 3624, 3630),
-      candle(asia + 300, 3630, 3636, 3626, 3634),
-      candle(asia + 600, 3634, 3635, 3628, 3632),
-      candle(asia + 900, 3636, 3652, 3634, 3648),
-      candle(asia + 1200, 3648, 3675, 3620, 3650),
+      candle(asia, 100, 101, 99.5, 100.2),
+      candle(asia + 300, 100.2, 101.2, 99.6, 100.5),
+      candle(asia + 600, 100.5, 101.1, 99.7, 100.3),
+      candle(asia + 900, 100.3, 102.2, 100.2, 101.8),
+      candle(asia + 1200, 101.8, 106, 99, 102),
     ],
     levels: [],
     zones: [],
@@ -310,7 +305,49 @@ test("a zone entry uses the first 1-minute internal break and stays inside half 
 
   const lateMinute = [...minute.slice(0, -1), candle(sweep + 180, 96.12, 101, 96.08, 100.5)];
   assert.equal(buildSignals({ ...input, minute: lateMinute }).some((signal) => signal.kind === "zone"), false);
-  assert.equal(buildSignals({ ...input, events: down, htfEvents: down }).some((signal) => signal.kind === "zone"), false);
+  const forming = [...minute.slice(0, -1), candle(sweep + 180, 96.12, 96.55, 96.08, 96.5, false)];
+  assert.equal(buildSignals({ ...input, minute: forming }).some((signal) => signal.kind === "zone"), false);
+  const falling = buildSignals({
+    ...input,
+    vwap: [
+      { time: sweep - 60 * 60, value: 110 },
+      { time: sweep, value: 100 },
+    ],
+  });
+  assert.equal(falling.find((signal) => signal.kind === "zone")?.direction, "buy");
+});
+
+test("a counter-trend opening break is skipped even when the stop is tight", () => {
+  const candles = [
+    candle(asia, 100, 101, 99.5, 100.2),
+    candle(asia + 300, 100.2, 101.2, 99.6, 100.5),
+    candle(asia + 600, 100.5, 101.1, 99.7, 100.3),
+    candle(asia + 900, 100.3, 102.2, 100.2, 101.8),
+  ];
+  const skipped = buildSignals({
+    fine: candles,
+    levels: [],
+    zones: [],
+    gaps: [],
+    events: [],
+    vwap: [
+      { time: asia - 3600, value: 110 },
+      { time: asia + 900, value: 104 },
+    ],
+    nowSec: asia + 1500,
+  });
+  assert.equal(skipped.some((signal) => signal.kind === "orb"), false);
+  const taken = buildSignals({
+    fine: candles,
+    levels: [],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1500,
+  });
+  const orb = taken.find((signal) => signal.kind === "orb");
+  assert.equal(orb?.direction, "buy");
+  assert.ok(orb && Math.abs(orb.entry - orb.stop) <= 4);
 });
 
 test("a counter-trend sell is allowed from a strong premium level", () => {

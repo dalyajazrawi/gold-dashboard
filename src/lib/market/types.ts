@@ -234,7 +234,7 @@ export type Analysis = {
   targetsHit: number;
   signals: Signal[];
   /** Zone setups ignored because the stop would be more than $4 from the entry. */
-  zoneSkips?: { time: number; direction: "buy" | "sell"; trigger: "ifvg" | "choch" | "retest"; entry: number; stop: number; distance: number }[];
+  zoneSkips?: { time: number; direction: "buy" | "sell"; trigger: "ifvg" | "choch" | "retest" | "orb" | "sweep"; entry: number; stop: number; distance: number; reason: "stop" | "trend" }[];
   day: DayStats;
   prevDay: PrevDay | null;
   price: number | null;

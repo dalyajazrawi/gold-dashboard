@@ -61,6 +61,10 @@ function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
   return loadBars(timeframe, SERIES[timeframe]);
 }
 
+export function loadHistory(key: string, resolution: string, bars: number, seconds: number): Promise<Candle[]> {
+  return loadBars(`${key}-${bars}`, { resolution, bars, seconds });
+}
+
 function loadMinute(): Promise<Candle[]> {
   return loadBars("1m", { resolution: "1", bars: 4500, seconds: 60 }).catch(() => []);
 }
