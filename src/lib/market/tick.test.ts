@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { applyCandleTick, quoteAction } from "./tick";
+import type { Candle } from "./types";
+
+function candle(time: number, close: number): Candle {
+  return { time, open: close, high: close, low: close, close, volume: 1, closed: false };
+}
+
+test("a quote on the open candle updates that candle only", () => {
+  const candles = [candle(100, 10), candle(200, 12)];
+  const next = applyCandleTick(candles, { ...candle(200, 13), high: 14, low: 11 });
+  assert.equal(next[0]?.close, 10);
+  assert.equal(next[1]?.close, 13);
+  assert.equal(next[1]?.high, 14);
+  assert.equal(next[1]?.low, 11);
+  assert.equal(candles[1]?.close, 12);
+});
+
+test("a newer quote means the bar rolled, and an older one is ignored", () => {
+  assert.equal(quoteAction(200, 200), "update");
+  assert.equal(quoteAction(200, 500), "roll");
+  assert.equal(quoteAction(200, 100), "ignore");
+  const candles = [candle(200, 12)];
+  assert.equal(applyCandleTick(candles, candle(500, 20)), candles);
+});

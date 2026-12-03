@@ -33,6 +33,7 @@ import { ChartOverlay, type Band, type GlowLabel, type Shade } from "./chart-ove
 export type ChartHandle = {
   fit: () => void;
   latest: () => void;
+  updateBar: (candle: Candle) => void;
 };
 
 const UP = "#3dbe86";
@@ -292,6 +293,23 @@ export const ChartView = forwardRef<
     useImperativeHandle(ref, () => ({
       fit: () => chartRef.current?.timeScale().fitContent(),
       latest: () => chartRef.current?.timeScale().scrollToRealTime(),
+      updateBar: (candle: Candle) => {
+        const series = seriesRef.current;
+        if (!series) return;
+        series.update({
+          time: candle.time as UTCTimestamp,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+        });
+        const prev = seen.current;
+        const last = prev[prev.length - 1];
+        if (last && last.time === candle.time) {
+          seen.current = [...prev.slice(0, -1), { ...last, ...candle }];
+        }
+        countdownRef.current?.setCandle(candle.time, BAR_SECONDS[timeframe] ?? 300, candle.close, candle.close >= candle.open);
+      },
     }));
 
     useEffect(() => {

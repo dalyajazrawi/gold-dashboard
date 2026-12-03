@@ -34,7 +34,8 @@ import { I18nProvider, levelReason, useI18n } from "@/lib/i18n";
 import { DEFAULT_LAYERS, type Layers } from "@/lib/layers";
 import { analyze } from "@/lib/market/analyze";
 import { stabilizeSignals } from "@/lib/market/signals";
-import type { MarketBundle, Signal, Timeframe } from "@/lib/market/types";
+import { quoteAction } from "@/lib/market/tick";
+import type { Candle, MarketBundle, Signal, Timeframe } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
 
 const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1H", "4H"];
@@ -94,6 +95,7 @@ function Desk() {
   const bundleRef = useRef<MarketBundle | null>(null);
   const rememberedSignals = useRef<Signal[]>([]);
   const [memoryReady, setMemoryReady] = useState(false);
+  const [tick, setTick] = useState<Candle | null>(null);
   const now = useNow(15_000);
 
   const load = useCallback(async (timeframe: Timeframe, quiet: boolean) => {
@@ -121,8 +123,46 @@ function Desk() {
 
   useEffect(() => {
     void load(tf, Boolean(bundleRef.current));
-    const id = setInterval(() => void load(tf, true), 20_000);
+    const id = setInterval(() => void load(tf, true), 60_000);
     return () => clearInterval(id);
+  }, [tf, load]);
+
+  useEffect(() => {
+    let stop = false;
+    const pull = async () => {
+      const last = bundleRef.current?.chart[bundleRef.current.chart.length - 1];
+      if (!last || bundleRef.current?.timeframe !== tf) return;
+      try {
+        const response = await fetch(`/api/quote?tf=${tf}`, { cache: "no-store" });
+        const body = (await response.json()) as { candle?: Candle };
+        if (stop || !response.ok || !body.candle) return;
+        const action = quoteAction(bundleRef.current?.chart.at(-1)?.time, body.candle.time);
+        if (action === "roll") {
+          void load(tf, true);
+          return;
+        }
+        if (action === "update") {
+          chartRef.current?.updateBar(body.candle);
+          setTick((prev) =>
+            prev &&
+            prev.time === body.candle!.time &&
+            prev.close === body.candle!.close &&
+            prev.high === body.candle!.high &&
+            prev.low === body.candle!.low
+              ? prev
+              : body.candle!,
+          );
+        }
+      } catch {
+        // The one-minute refresh still replaces the book.
+      }
+    };
+    void pull();
+    const id = setInterval(() => void pull(), 2_000);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
   }, [tf, load]);
 
   useEffect(() => {
@@ -174,12 +214,12 @@ function Desk() {
   }, [layersOpen, desktop]);
 
   const analysis = useMemo(() => {
-    if (!bundle || !bundle.chart.length || now <= 0) return null;
-    const computed = analyze(bundle, Math.floor(now / 1000));
+    if (!bundle || !bundle.chart.length || !memoryReady) return null;
+    const computed = analyze(bundle, Math.floor(Date.now() / 1000));
     const signals = stabilizeSignals(rememberedSignals.current, computed.signals, bundle.fine);
     rememberedSignals.current = signals;
     return { ...computed, signals };
-  }, [bundle, now, memoryReady]);
+  }, [bundle, memoryReady]);
 
   useEffect(() => {
     rememberedSignals.current = stabilizeSignals(readRememberedSignals(), rememberedSignals.current);
@@ -192,6 +232,11 @@ function Desk() {
   const alerts = useSignalAlerts(analysis?.signals ?? null);
   const pending = Boolean(bundle && bundle.timeframe !== tf && !stale);
   const fresh = analysis?.priceTime ? now / 1000 - analysis.priceTime < 15 * 60 : false;
+  const priceShown = tick && analysis?.priceTime === tick.time ? tick.close : analysis?.price ?? null;
+  const changeShown =
+    analysis && analysis.day.change !== null && analysis.price !== null && priceShown !== null
+      ? analysis.day.change + (priceShown - analysis.price)
+      : analysis?.day.change ?? null;
 
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
@@ -276,11 +321,14 @@ function Desk() {
               <article className="min-w-[82%] snap-start rounded-3xl border border-border bg-card p-4 lg:min-w-0">
                 <p className="text-xs text-muted-foreground">{t.priceNow}</p>
                 <p className="mt-1 text-3xl font-semibold">
-                  <span dir="ltr" className="tabular-nums">{formatPrice(analysis.price)}</span>
+                  <span dir="ltr" className="tabular-nums">{formatPrice(priceShown)}</span>
                 </p>
-                {analysis.day.change !== null ? (
+                {changeShown !== null ? (
                   <p className="mt-2 text-sm">
-                    <SignedChange value={analysis.day.change} pct={analysis.day.changePct} />
+                    <SignedChange
+                      value={changeShown}
+                      pct={analysis.day.open ? (changeShown / analysis.day.open) * 100 : analysis.day.changePct}
+                    />
                     <span className="text-muted-foreground"> {t.fromOpen}</span>
                   </p>
                 ) : (
@@ -298,15 +346,15 @@ function Desk() {
               </article>
               <article className="min-w-[82%] snap-start rounded-3xl border border-[#c9a6ff]/40 bg-card p-4 lg:min-w-0">
                 <p className="text-xs text-muted-foreground">{t.nearest}</p>
-                {analysis.nearest && analysis.price !== null ? (
+                {analysis.nearest && priceShown !== null ? (
                   <>
                     <p className="mt-1 text-3xl font-semibold text-[#d3b6ff]">
                       <span dir="ltr" className="tabular-nums">{formatPrice(analysis.nearest.price)}</span>
                     </p>
                     <p className="mt-2 text-sm">{levelReason(analysis.nearest, lang)}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {analysis.nearest.price > analysis.price ? t.aboveBy : t.belowBy}{" "}
-                      <span dir="ltr" className="tabular-nums">{formatPrice(Math.abs(analysis.nearest.price - analysis.price))}</span>
+                      {analysis.nearest.price > priceShown ? t.aboveBy : t.belowBy}{" "}
+                      <span dir="ltr" className="tabular-nums">{formatPrice(Math.abs(analysis.nearest.price - priceShown))}</span>
                     </p>
                   </>
                 ) : (

@@ -58,7 +58,7 @@ function unpack(raw: string) {
 type SocketCtor = new (url: string, options?: { headers?: Record<string, string> }) => WebSocket;
 
 function loadSeries(timeframe: Timeframe): Promise<Candle[]> {
-  return loadBars(timeframe, SERIES[timeframe]);
+  return loadBars(timeframe, SERIES[timeframe], 40, 0);
 }
 
 export function loadHistory(key: string, resolution: string, bars: number, seconds: number): Promise<Candle[]> {
@@ -69,9 +69,20 @@ function loadMinute(): Promise<Candle[]> {
   return loadBars("1m", { resolution: "1", bars: 4500, seconds: 60 }).catch(() => []);
 }
 
-function loadBars(key: string, spec: { resolution: string; bars: number; seconds: number }): Promise<Candle[]> {
+/** Latest chart bar only. Never served from the history cache. */
+export function loadQuote(timeframe: Timeframe): Promise<Candle> {
+  const spec = SERIES[timeframe];
+  return loadBars(`quote-${timeframe}`, { resolution: spec.resolution, bars: 2, seconds: spec.seconds }, 1, 0).then((rows) => rows[rows.length - 1]);
+}
+
+function loadBars(
+  key: string,
+  spec: { resolution: string; bars: number; seconds: number },
+  minCount = 40,
+  ttl = TTL,
+): Promise<Candle[]> {
   const hit = slots.get(key);
-  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= 40) return Promise.resolve(hit.candles);
+  if (ttl > 0 && hit && Date.now() - hit.at < ttl && hit.candles.length >= minCount) return Promise.resolve(hit.candles);
   const Socket = WebSocket as unknown as SocketCtor;
   return new Promise((resolve, reject) => {
     const socket = new Socket(TV_SOCKET, { headers: { Origin: "https://www.tradingview.com" } });
@@ -102,7 +113,7 @@ function loadBars(key: string, spec: { resolution: string; bars: number; seconds
           closed: row[0] + spec.seconds <= now,
         })),
       );
-      if (candles.length < 40) {
+      if (candles.length < minCount) {
         reject(new FeedError("TradingView returned too few XAUUSD candles"));
         return;
       }
