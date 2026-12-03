@@ -288,13 +288,13 @@ test("a zone entry uses the first 1-minute internal break and stays inside half 
   push(101, 102, 96, 100.2);
   const sweep = rows[rows.length - 1].time;
   const minute = [
-    candle(sweep, 100.2, 100.6, 99.8, 100.3),
-    candle(sweep + 60, 100.3, 100.9, 100.1, 100.6),
-    candle(sweep + 120, 100.6, 100.7, 96, 99.9),
-    candle(sweep + 180, 99.9, 101.2, 99.7, 101),
+    candle(sweep, 96.1, 96.25, 96.05, 96.15),
+    candle(sweep + 60, 96.15, 96.42, 96.1, 96.3),
+    candle(sweep + 120, 96.3, 96.35, 96, 96.12),
+    candle(sweep + 180, 96.12, 96.55, 96.08, 96.5),
   ];
   const levels = [
-    level({ id: "eq", price: 96.8, side: "sell", kind: "eqLow", formedAt: asia + 10 * 300 }),
+    level({ id: "eq", price: 96.2, side: "sell", kind: "eqLow", formedAt: asia + 10 * 300 }),
     level({ id: "hi", price: 110, side: "buy", kind: "sessionHigh", formedAt: asia - 60 }),
   ];
   const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
@@ -303,12 +303,12 @@ test("a zone entry uses the first 1-minute internal break and stays inside half 
   const buy = buildSignals(input).find((signal) => signal.kind === "zone");
   assert.equal(buy?.direction, "buy");
   assert.equal(buy?.trigger, "choch");
-  assert.equal(buy?.entry, 101);
+  assert.equal(buy?.entry, 96.5);
+  assert.ok(Math.abs((buy?.entry ?? 0) - (buy?.stop ?? 0)) <= 4);
   assert.ok((buy?.stop ?? 0) <= 96 - 2.5);
   assert.ok((buy?.stop ?? 0) >= 96 - 3.5);
-  assert.ok(Math.abs(101 - 96) <= 0.5 * (110 - 96));
 
-  const lateMinute = [...minute.slice(0, -1), candle(sweep + 180, 99.9, 108, 99.7, 107)];
+  const lateMinute = [...minute.slice(0, -1), candle(sweep + 180, 96.12, 101, 96.08, 100.5)];
   assert.equal(buildSignals({ ...input, minute: lateMinute }).some((signal) => signal.kind === "zone"), false);
   assert.equal(buildSignals({ ...input, events: down, htfEvents: down }).some((signal) => signal.kind === "zone"), false);
 });
@@ -333,17 +333,17 @@ test("a counter-trend sell is allowed from a strong premium level", () => {
   push(111, 114, 111.6, 112.6);
   const sweep = rows[rows.length - 1].time;
   const minute = [
-    candle(sweep, 112.4, 112.8, 112, 112.5),
-    candle(sweep + 60, 112.5, 112.7, 111.2, 112.2),
-    candle(sweep + 120, 112.2, 114, 112.4, 113.2),
-    candle(sweep + 180, 113.2, 113.4, 111, 111.1),
+    candle(sweep, 113.8, 113.95, 113.75, 113.85),
+    candle(sweep + 60, 113.85, 113.9, 113.7, 113.8),
+    candle(sweep + 120, 113.8, 114, 113.85, 113.9),
+    candle(sweep + 180, 113.9, 113.95, 113.6, 113.65),
   ];
   const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
   const sell = buildSignals({
     fine: rows,
     minute,
     levels: [
-      level({ id: "pdh", price: 112.4, side: "buy", kind: "pdh", formedAt: asia - 60 }),
+      level({ id: "pdh", price: 113.7, side: "buy", kind: "pdh", formedAt: asia - 60 }),
       level({ id: "pool", price: 100, side: "sell", kind: "eqLow", formedAt: asia - 60 }),
     ],
     zones: [],
@@ -354,7 +354,8 @@ test("a counter-trend sell is allowed from a strong premium level", () => {
   }).find((signal) => signal.kind === "zone");
   assert.equal(sell?.direction, "sell");
   assert.equal(sell?.trigger, "choch");
-  assert.equal(sell?.entry, 111.1);
+  assert.equal(sell?.entry, 113.65);
+  assert.ok(Math.abs((sell?.entry ?? 0) - (sell?.stop ?? 0)) <= 4);
   assert.ok((sell?.stop ?? 0) >= 114 + 2.5);
   assert.ok((sell?.stop ?? 0) <= 114 + 3.5);
 });

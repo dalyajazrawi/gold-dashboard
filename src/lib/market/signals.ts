@@ -33,10 +33,12 @@ const MERGE_GAP = 1.5;
  * A zone entry may travel as far as the first IFVG or internal CHoCH, and at
  * least 1.2 ATR, but never more than half the path from the sweep to the next pool.
  */
-const LATE_FRACTION = 0.5;
-const LATE_ATR = 1.5;
-/** A 1-minute reversal has to print within half an hour of the 5-minute wick. */
+/** A zone entry is ignored when the stop would sit more than $4 from the close. */
+const MAX_ZONE_RISK = 4;
+/** The first 1-minute IFVG or CHoCH has to print within half an hour of the wick. */
 const SWEEP_FOLLOW = 30 * 60;
+/** A retest of the reversal gap can arrive after that first window. */
+const RETEST_FOLLOW = 90 * 60;
 /** Preferred stop distance. Drop to the tight floor when $10 would make TP1 pay less than 1R. */
 const MIN_STOP = 10;
 const TIGHT_STOP = 5;
@@ -397,6 +399,7 @@ export function buildSignals(input: {
   range?: DealingRange | null;
   vwap?: VwapPoint[];
   orbs?: Orb[];
+  zoneSkips?: ZoneSkip[];
 }): Signal[] {
   const candles = input.fine.filter((candle) => Number.isFinite(candle.close));
   if (!candles.length) return [];
@@ -887,13 +890,60 @@ function oppositePool(
   return pools[0]?.price ?? null;
 }
 
-/** At most 1.5 times the 5-minute ATR, and never more than half the path to the next pool. */
-function enteredLate(entry: number, extreme: number, opposite: number | null, volatility: number) {
-  const traveled = Math.abs(entry - extreme);
-  if (traveled > LATE_ATR * volatility) return true;
-  if (opposite === null) return false;
-  const leg = Math.abs(opposite - extreme);
-  return leg > 0 && traveled > LATE_FRACTION * leg;
+function zoneStop(direction: "buy" | "sell", extreme: number, volatility: number) {
+  const buffer = Math.min(ZONE_STOP_MAX, Math.max(ZONE_STOP_MIN, volatility * 0.5));
+  return direction === "sell" ? extreme + buffer : extreme - buffer;
+}
+
+function stopTooWide(close: number, stop: number) {
+  return Math.abs(close - stop) > MAX_ZONE_RISK + 1e-9;
+}
+
+type MinuteGap = { low: number; high: number; index: number };
+
+/** Bearish gaps after a swept high, bullish gaps after a swept low, including a gap that has just been inverted. */
+function reversalGaps(minute: Candle[], index: number, direction: "buy" | "sell", volatility: number, fromTime: number) {
+  const minGap = Math.max(volatility * 0.08, 0.3);
+  const found: MinuteGap[] = [];
+  for (let cursor = Math.max(2, index - 40); cursor < index; cursor += 1) {
+    const left = minute[cursor - 2];
+    const right = minute[cursor];
+    if (!left?.closed || !right.closed || right.time < fromTime) continue;
+    let low = 0;
+    let high = 0;
+    let dir: "up" | "down" | null = null;
+    if (right.low - left.high >= minGap) {
+      dir = "up";
+      low = left.high;
+      high = right.low;
+    } else if (left.low - right.high >= minGap) {
+      dir = "down";
+      low = right.high;
+      high = left.low;
+    }
+    if (!dir) continue;
+    const want = direction === "sell" ? "down" : "up";
+    let inverted = false;
+    let dead = false;
+    for (let later = cursor + 1; later < index; later += 1) {
+      const bar = minute[later];
+      if (dir === "up") {
+        if (bar.close < low) inverted = true;
+        if (bar.close > high && inverted) dead = true;
+      } else if (bar.close > high) inverted = true;
+      else if (bar.close < low && inverted) dead = true;
+    }
+    const reversal = dir === want || inverted;
+    if (!reversal || dead) continue;
+    found.push({ low, high, index: cursor });
+  }
+  return found;
+}
+
+function retestsGap(bar: Candle, gap: MinuteGap, direction: "buy" | "sell") {
+  const tradedIn = bar.high >= gap.low && bar.low <= gap.high;
+  const respects = direction === "sell" ? bar.close < gap.high : bar.close > gap.low;
+  return tradedIn && respects;
 }
 
 function trendIsStrong(major: Swing[], index: number, direction: "buy" | "sell", bias: Trend, higher: Trend, volatility: number) {
@@ -903,11 +953,19 @@ function trendIsStrong(major: Swing[], index: number, direction: "buy" | "sell",
   return aligned && impulse >= 2;
 }
 
+export type ZoneSkip = {
+  time: number;
+  direction: "buy" | "sell";
+  trigger: "ifvg" | "choch" | "retest";
+  entry: number;
+  stop: number;
+  distance: number;
+};
+
 /**
  * All-day reactions. The sweep is a 5-minute wick. The entry is the first
- * closed 1-minute bar within 30 minutes that inverts a 1-minute gap or
- * breaks the 1-minute fractal of the push. The close has to stay within
- * 1.5 times the 5-minute ATR and within half the path to the next pool.
+ * closed 1-minute IFVG, internal swing break, or retest of the reversal gap.
+ * Anything whose stop would sit more than $4 from that close is ignored.
  */
 function minuteTrigger(
   minute: Candle[],
@@ -915,28 +973,44 @@ function minuteTrigger(
   direction: "buy" | "sell",
   edge: number,
   extreme: number,
-  opposite: number | null,
   volatility: number,
+  skips: ZoneSkip[],
 ) {
-  const end = sweepTime + SWEEP_FOLLOW;
   const pushFrom = sweepTime - SWEEP_FOLLOW;
+  const stop = zoneStop(direction, extreme, volatility);
   let swept = false;
+  let tookFirst = false;
+  let notedRetest = false;
   for (let index = 0; index < minute.length; index += 1) {
     const bar = minute[index];
-    if (!bar.closed || bar.time < sweepTime || bar.time > end) continue;
+    if (!bar.closed || bar.time < sweepTime || bar.time > sweepTime + RETEST_FOLLOW) continue;
     if (direction === "sell" ? bar.high >= edge : bar.low <= edge) swept = true;
     if (!swept) continue;
     const oneMinute = atr(minute.slice(Math.max(0, index - 40), index + 1));
-    const gap = invertsGap(minute, index, direction, oneMinute > 0 ? oneMinute : volatility);
-    const broke = internalBreak(minute, index, direction, pushFrom);
-    if (!gap && !broke) continue;
+    const gapVol = oneMinute > 0 ? oneMinute : volatility;
+    const inWindow = bar.time <= sweepTime + SWEEP_FOLLOW;
+    const gap = inWindow && invertsGap(minute, index, direction, gapVol);
+    const broke = inWindow && internalBreak(minute, index, direction, pushFrom);
     const reversed = direction === "sell" ? bar.close < edge : bar.close > edge;
-    if (!reversed) continue;
-    if (enteredLate(bar.close, extreme, opposite, volatility)) return null;
-    const buffer = Math.min(ZONE_STOP_MAX, Math.max(ZONE_STOP_MIN, volatility * 0.5));
-    const stop = direction === "sell" ? extreme + buffer : extreme - buffer;
-    if (direction === "sell" ? bar.high >= stop : bar.low <= stop) continue;
-    return { time: bar.time, close: bar.close, trigger: gap ? ("ifvg" as const) : ("choch" as const), stop };
+    const throughStop = direction === "sell" ? bar.high >= stop : bar.low <= stop;
+    if (!tookFirst && (gap || broke) && reversed) {
+      tookFirst = true;
+      const distance = Math.abs(bar.close - stop);
+      if (!throughStop && !stopTooWide(bar.close, stop)) {
+        return { time: bar.time, close: bar.close, trigger: gap ? ("ifvg" as const) : ("choch" as const), stop };
+      }
+      if (stopTooWide(bar.close, stop)) skips.push({ time: bar.time, direction, trigger: gap ? "ifvg" : "choch", entry: bar.close, stop, distance });
+    }
+    if (!reversed || throughStop) continue;
+    const retest = reversalGaps(minute, index, direction, gapVol, sweepTime).some((item) => retestsGap(bar, item, direction));
+    if (!retest) continue;
+    const distance = Math.abs(bar.close - stop);
+    if (stopTooWide(bar.close, stop)) {
+      if (!notedRetest) skips.push({ time: bar.time, direction, trigger: "retest", entry: bar.close, stop, distance });
+      notedRetest = true;
+      continue;
+    }
+    return { time: bar.time, close: bar.close, trigger: "retest" as const, stop };
   }
   return null;
 }
@@ -954,6 +1028,7 @@ function zoneReactions(
     range?: DealingRange | null;
     vwap?: VwapPoint[];
     orbs?: Orb[];
+    zoneSkips?: ZoneSkip[];
   },
   major: Swing[],
 ) {
@@ -974,7 +1049,7 @@ function zoneReactions(
     const bias = biasBefore(input.events, input.htfEvents, candle.time);
     const higher = trendAt(input.htfEvents ?? [], candle.time);
     const range = causalRange(major, index);
-    const candidates: { direction: "buy" | "sell"; zone: ZoneHit; trigger: "ifvg" | "choch"; time: number; close: number; stop: number }[] = [];
+    const candidates: { direction: "buy" | "sell"; zone: ZoneHit; trigger: "ifvg" | "choch" | "retest"; time: number; close: number; stop: number }[] = [];
     for (const direction of ["buy", "sell"] as const) {
       const zone = reactionZone(input, candles, minor, index, direction, volatility);
       if (!zone) continue;
@@ -986,8 +1061,8 @@ function zoneReactions(
         direction,
         zone.edge,
         zone.extreme,
-        oppositePool(input, direction, zone.extreme),
         volatility,
+        input.zoneSkips ?? [],
       );
       if (!trigger || trigger.time <= lastTime) continue;
       candidates.push({ direction, zone, ...trigger });

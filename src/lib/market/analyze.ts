@@ -13,7 +13,7 @@ import {
   rawSwingsForClusters,
   sessionVwap,
 } from "./liquidity";
-import { buildSignals, signalJournal } from "./signals";
+import { buildSignals, signalJournal, type ZoneSkip } from "./signals";
 import { readStructure } from "./structure";
 import { SESSION_DEFS, silverBulletsAround, tradingDayId, tradingDayStart, windowsAround } from "./time";
 import type { Analysis, Candle, MarketBundle, Orb, Timeframe } from "./types";
@@ -93,6 +93,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const clusters = equalClusters(rawSwingsForClusters(chart, pivot), Math.max((structure.atr || 1) * 0.22, 1.2));
   const boxes = buildBoxes(chart, structure.atr || 1, clusters);
   const dayStart = tradingDayStart(nowSec);
+  const zoneSkips: ZoneSkip[] = [];
   const signals = buildSignals({
     fine,
     levels,
@@ -105,6 +106,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     vwap,
     orbs,
     minute: bundle.minute,
+    zoneSkips,
   });
   const journal = buildJournal({ events: structure.events, levels, boxes, dayStart });
   journal.entries.push(...signalJournal(signals, dayStart));
@@ -145,6 +147,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     trendChanges: journal.trendChanges,
     targetsHit: journal.targetsHit,
     signals,
+    zoneSkips,
     day,
     prevDay: prev,
     price,
