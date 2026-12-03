@@ -294,7 +294,8 @@ export function LayersForm({
   );
 }
 
-function signalStatusLabel(status: Analysis["signals"][number]["status"], t: ReturnType<typeof useI18n>["t"]) {
+function signalStatusLabel(signal: Pick<Signal, "status">, t: ReturnType<typeof useI18n>["t"]) {
+  const status = signal.status;
   if (status === "active") return t.statusActive;
   if (status === "target") return t.statusTarget;
   if (status === "stopped") return t.statusStopped;
@@ -378,7 +379,7 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
             <article className="rounded-2xl bg-background px-3 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <SideWord direction={open.direction} />
-                <Badge variant="outline">{signalStatusLabel(open.status, t)}</Badge>
+                <Badge variant="outline">{signalStatusLabel(open, t)}</Badge>
                 <span className="text-sm font-medium">{t.sessions[open.session]}</span>
                 <Num className="text-xs text-muted-foreground">{formatMichigan(open.time, true)}</Num>
               </div>
@@ -401,7 +402,7 @@ export function SignalsPanel({ analysis }: { analysis: Analysis }) {
                   <li key={signal.id} className="rounded-2xl border border-border/70 px-3 py-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <SideWord direction={signal.direction} />
-                      <Badge variant="outline">{signalStatusLabel(signal.status, t)}</Badge>
+                      <Badge variant="outline">{signalStatusLabel(signal, t)}</Badge>
                       <span className="text-sm font-medium">{t.sessions[signal.session]}</span>
                       <Num className="text-xs text-muted-foreground">{formatMichigan(signal.time, true)}</Num>
                     </div>

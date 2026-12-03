@@ -195,7 +195,7 @@ const ar: Copy = {
   extendBanner: "الترند مستمر — كمل للهدف الرابع",
   trailStop: "وقف متحرك عند الهدف 2",
   trailExit: "الهدف الثالث + خروج متحرك",
-  signalRule: "سحب السيولة على 5 دقائق. الدخول أول إغلاق دقيقة يعكس فجوة أو يكسر السوينج الداخلي، أو إعادة اختبار تلك الفجوة قرب الطرف. إذا كانت المسافة من الدخول إلى الوقف خلف الذيل أكثر من 4 دولارات تُهمل الإشارة.",
+  signalRule: "سحب السيولة على 5 دقائق. الدخول أول إغلاق دقيقة يعكس فجوة، أو إعادة اختبار تلك الفجوة قرب الطرف. إذا كانت المسافة من الدخول إلى الوقف أكثر من 4 دولارات تُهمل الإشارة، في كل أنواع الدخول.",
   rBased: "مضاعف R",
   fromLiquidity: "منطقة",
   buy: "شراء",
@@ -346,7 +346,7 @@ const en: Copy = {
   extendBanner: "Trend still running — continue to target four",
   trailStop: "Stop trailed to TP2",
   trailExit: "TP3 + trailing exit",
-  signalRule: "The sweep is read on the 5-minute chart. Entry is the first closed 1-minute gap inversion, internal swing break, or retest of that reversal gap. If the stop behind the wick would be more than $4 from the entry, the signal is ignored.",
+  signalRule: "The sweep is read on the 5-minute chart. Entry is the first closed 1-minute gap inversion, or a retest of that reversal gap. Every entry, including an opening sweep, is ignored when the stop is more than $4 from the entry.",
   rBased: "R multiple",
   fromLiquidity: "Zone",
   buy: "Buy",
@@ -600,8 +600,8 @@ export function signalReason(signal: Pick<Signal, "kind" | "direction" | "sessio
   }
   if (signal.kind === "zone") {
     return lang === "ar"
-      ? `${signal.direction === "buy" ? "شراء" : "بيع"} من منطقة سيولة بعد كسر هيكل قريب، ${trend}`
-      : `${signal.direction === "buy" ? "Buy" : "Sell"} at a liquidity zone after a nearby structure break, ${trend}`;
+      ? `${signal.direction === "buy" ? "شراء" : "بيع"} من منطقة سيولة بعد انعكاس فجوة قريبة، ${trend}`
+      : `${signal.direction === "buy" ? "Buy" : "Sell"} at a liquidity zone after a nearby gap inversion, ${trend}`;
   }
   if (signal.kind === "sweep") {
     if (lang === "ar") {

@@ -158,6 +158,51 @@ test("a later tag of a spaced target is a hit, and a stop first is a stop", () =
   assert.equal(stoppedOrb?.stopHitAt, asia + 1200);
 });
 
+test("after the first target the stop stays put, and a later trade through it is a stop", () => {
+  const base = [
+    candle(asia, 100, 101, 99.5, 100.2),
+    candle(asia + 300, 100.2, 101.2, 99.6, 100.5),
+    candle(asia + 600, 100.5, 101.1, 99.7, 100.3),
+    candle(asia + 900, 100.3, 102.2, 100.2, 101.8),
+  ];
+  const reached = buildSignals({
+    fine: [...base, candle(asia + 1200, 101.8, 106, 101.7, 105)],
+    levels: [],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1500,
+  }).find((signal) => signal.kind === "orb");
+  assert.equal(reached?.tpHit, 1);
+  assert.equal(reached?.status, "target");
+  assert.equal(reached?.stop, 99.5);
+  const backToEntry = buildSignals({
+    fine: [...base, candle(asia + 1200, 101.8, 106, 101.7, 105), candle(asia + 1500, 105, 105.2, 101.5, 102)],
+    levels: [],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 1800,
+  }).find((signal) => signal.kind === "orb");
+  assert.equal(backToEntry?.status, "target");
+  assert.equal(backToEntry?.tpHit, 1);
+  assert.equal(backToEntry?.stopHitAt, undefined);
+  assert.equal(backToEntry?.stop, 99.5);
+  const stopped = buildSignals({
+    fine: [...base, candle(asia + 1200, 101.8, 106, 101.7, 105), candle(asia + 1800, 105, 105.2, 99.4, 100)],
+    levels: [],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 2100,
+  }).find((signal) => signal.kind === "orb");
+  assert.equal(stopped?.status, "stopped");
+  assert.equal(stopped?.tpHit, 1);
+  assert.equal(stopped?.stoppedLater, true);
+  assert.equal(stopped?.stop, 99.5);
+  assert.equal(stopped?.stopHitAt, asia + 1800);
+});
+
 test("a candle that touches the stop and the target is not called either", () => {
   const signals = buildSignals({
     fine: [
@@ -206,15 +251,28 @@ test("a sweep without a far liquidity pool still gets R targets", () => {
   assert.ok(sweep);
   assert.equal(sweep?.direction, "sell");
   assert.equal(sweep?.entry, 3632.1);
-  assert.equal(sweep?.stop, 3642.1);
+  assert.equal(sweep?.stop, 3635);
+  assert.ok(Math.abs((sweep?.entry ?? 0) - (sweep?.stop ?? 0)) <= 4);
   assert.deepEqual(
     sweep?.targets.map((target) => [target.price, target.source]),
     [
-      [3622.1, "r"],
-      [3612.1, "r"],
-      [3602.1, "r"],
+      [3629.1, "r"],
+      [3626.1, "r"],
+      [3623.1, "r"],
     ],
   );
+});
+
+test("an opening sweep whose wick stop is more than $4 is skipped", () => {
+  const swept = buildSignals({
+    fine: [candle(asia + 300, 3634, 3648, 3628, 3632.1)],
+    levels: [level({ id: "bsl", price: 3634.2, side: "buy", formedAt: asia - 60 })],
+    zones: [],
+    gaps: [],
+    events: [],
+    nowSec: asia + 600,
+  });
+  assert.equal(swept.find((signal) => signal.kind === "sweep"), undefined);
 });
 
 function trade(partial: Partial<Signal> & Pick<Signal, "id" | "time">): Signal {
@@ -274,7 +332,7 @@ test("the open signal keeps every target line, and a finished trade leaves the c
   assert.equal(chartSignal([completed]), null);
 });
 
-test("a zone entry uses the first 1-minute internal break and stays inside half the leg", () => {
+test("a 1-minute internal break alone does not open a zone trade", () => {
   const rows: Candle[] = [];
   const push = (open: number, high: number, low: number, close: number) => {
     rows.push(candle(asia + rows.length * 300, open, high, low, close));
@@ -293,15 +351,8 @@ test("a zone entry uses the first 1-minute internal break and stays inside half 
     level({ id: "hi", price: 110, side: "buy", kind: "sessionHigh", formedAt: asia - 60 }),
   ];
   const up: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "up", level: 100 }];
-  const down: StructureEvent[] = [{ index: 0, time: asia, kind: "BOS", direction: "down", level: 100 }];
   const input = { fine: rows, minute, levels, zones: [], gaps: [], events: up, htfEvents: up, nowSec: sweep + 600 };
-  const buy = buildSignals(input).find((signal) => signal.kind === "zone");
-  assert.equal(buy?.direction, "buy");
-  assert.equal(buy?.trigger, "choch");
-  assert.equal(buy?.entry, 96.5);
-  assert.ok(Math.abs((buy?.entry ?? 0) - (buy?.stop ?? 0)) <= 4);
-  assert.ok((buy?.stop ?? 0) <= 96 - 2.5);
-  assert.ok((buy?.stop ?? 0) >= 96 - 3.5);
+  assert.equal(buildSignals(input).find((signal) => signal.kind === "zone"), undefined);
 
   const lateMinute = [...minute.slice(0, -1), candle(sweep + 180, 96.12, 101, 96.08, 100.5)];
   assert.equal(buildSignals({ ...input, minute: lateMinute }).some((signal) => signal.kind === "zone"), false);
@@ -314,7 +365,7 @@ test("a zone entry uses the first 1-minute internal break and stays inside half 
       { time: sweep, value: 100 },
     ],
   });
-  assert.equal(falling.find((signal) => signal.kind === "zone")?.direction, "buy");
+  assert.equal(falling.find((signal) => signal.kind === "zone"), undefined);
 });
 
 test("a counter-trend opening break is skipped even when the stop is tight", () => {
@@ -350,7 +401,7 @@ test("a counter-trend opening break is skipped even when the stop is tight", () 
   assert.ok(orb && Math.abs(orb.entry - orb.stop) <= 4);
 });
 
-test("a counter-trend sell is allowed from a strong premium level", () => {
+test("a premium sweep without a gap inversion does not sell", () => {
   const rows: Candle[] = [];
   const push = (open: number, high: number, low: number, close: number) => {
     rows.push(candle(asia + rows.length * 300, open, high, low, close));
@@ -389,12 +440,7 @@ test("a counter-trend sell is allowed from a strong premium level", () => {
     htfEvents: up,
     nowSec: sweep + 600,
   }).find((signal) => signal.kind === "zone");
-  assert.equal(sell?.direction, "sell");
-  assert.equal(sell?.trigger, "choch");
-  assert.equal(sell?.entry, 113.65);
-  assert.ok(Math.abs((sell?.entry ?? 0) - (sell?.stop ?? 0)) <= 4);
-  assert.ok((sell?.stop ?? 0) >= 114 + 2.5);
-  assert.ok((sell?.stop ?? 0) <= 114 + 3.5);
+  assert.equal(sell, undefined);
 });
 
 test("a forming-candle hit stays on the targets from the first time the signal was seen", () => {
