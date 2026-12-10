@@ -252,6 +252,29 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
       role: "other",
     });
   }
+  const segments = layers.obFvgBos ? analysis.obFvgBos.lines : [];
+  if (layers.obFvgBos) {
+    for (const box of analysis.obFvgBos.boxes) {
+      shades.push({
+        t1: box.t1,
+        t2: box.t2,
+        p1: box.high,
+        p2: box.low,
+        fill: box.fill,
+        label: box.label,
+        labelCenter: box.labelCenter,
+      });
+    }
+    for (const mark of analysis.obFvgBos.markers) {
+      markers.push({
+        time: mark.time as UTCTimestamp,
+        position: mark.position,
+        color: mark.color,
+        shape: mark.shape,
+        text: mark.text,
+      });
+    }
+  }
   const ordered = preferTargetLabels(lines);
   return {
     shades,
@@ -268,6 +291,7 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
       };
     }),
     glow,
+    segments,
     vwap: layers.vwap ? analysis.vwap : [],
   };
 }
@@ -501,6 +525,7 @@ export const ChartView = forwardRef<
         candles.map((candle) => ({ time: candle.time })),
         fontRef.current,
         drawn.glow,
+        drawn.segments,
       );
     }, [analysis, layers, lang, t, candles]);
 

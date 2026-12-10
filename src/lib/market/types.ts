@@ -1,3 +1,5 @@
+import type { ObFvgBosModel } from "./ob-fvg-bos";
+
 export type Timeframe = "5m" | "15m" | "1H" | "4H";
 
 export type Candle = {
@@ -220,6 +222,8 @@ export type Analysis = {
   structure: StructureResult;
   zones: Zone[];
   gaps: Gap[];
+  /** Chart drawing of the md65 order-block indicator. It is not an entry signal. */
+  obFvgBos: ObFvgBosModel;
   vwap: VwapPoint[];
   vwapMode: "volume" | "equal";
   range: DealingRange | null;

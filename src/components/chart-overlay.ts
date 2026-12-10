@@ -18,9 +18,21 @@ export type Shade = {
   fill: string;
   stroke?: string;
   label?: string;
+  labelCenter?: boolean;
   fullWidth?: boolean;
   behind?: boolean;
   mid?: boolean;
+};
+
+export type OverlayLine = {
+  t1: number;
+  p1: number;
+  t2: number;
+  p2: number;
+  color: string;
+  dash?: boolean;
+  width?: number;
+  label?: string;
 };
 
 export type Band = {
@@ -45,6 +57,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private requestUpdate: (() => void) | null = null;
   private shades: Shade[] = [];
   private bands: Band[] = [];
+  private lines: OverlayLine[] = [];
   private candles: CandleTime[] = [];
   private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
@@ -74,12 +87,13 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     return this.paneViewsCache;
   }
 
-  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = []) {
+  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = [], lines: OverlayLine[] = []) {
     this.shades = shades;
     this.bands = bands;
     this.candles = candles;
     this.font = font;
     this.glow = glow;
+    this.lines = lines;
     this.requestUpdate?.();
   }
 
@@ -94,7 +108,16 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       const x = scale.timeToCoordinate(first.time as UTCTimestamp);
       return x === null ? null : Math.min(x as number, 0);
     }
-    if (time >= last.time) {
+    if (time > last.time) {
+      const x = scale.timeToCoordinate(last.time as UTCTimestamp);
+      if (x === null) return null;
+      const prev = this.candles.length > 1 ? this.candles[this.candles.length - 2] : null;
+      const xPrev = prev ? scale.timeToCoordinate(prev.time as UTCTimestamp) : null;
+      if (!prev || xPrev === null || prev.time === last.time) return x as number;
+      const pxPerSec = ((x as number) - (xPrev as number)) / (last.time - prev.time);
+      return (x as number) + (time - last.time) * pxPerSec;
+    }
+    if (time === last.time) {
       const x = scale.timeToCoordinate(last.time as UTCTimestamp);
       return x === null ? null : (x as number);
     }
@@ -132,6 +155,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         this.rect(ctx, shade, width);
       }
       if (!behind) {
+        for (const line of this.lines) this.segment(ctx, line);
         for (const tag of this.glow) this.glowLabel(ctx, tag, width);
       }
       ctx.restore();
@@ -188,7 +212,35 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.restore();
       }
     }
-    if (shade.label) this.label(ctx, shade.label, Math.max(left + 4, 4), top + 11, "#e7edf5");
+    if (shade.label) {
+      ctx.save();
+      ctx.font = this.font;
+      const wide = ctx.measureText(shade.label).width + 16;
+      ctx.restore();
+      const x = shade.labelCenter ? left + Math.max(4, (right - left - wide) / 2) : Math.max(left + 4, 4);
+      const y = shade.labelCenter ? top + (bottom - top) / 2 : top + 11;
+      this.label(ctx, shade.label, x, y, "#f7fafc");
+    }
+  }
+
+  private segment(ctx: CanvasRenderingContext2D, line: OverlayLine) {
+    const series = this.series;
+    if (!series) return;
+    const x1 = this.xOf(line.t1);
+    const x2 = this.xOf(line.t2);
+    const y1 = series.priceToCoordinate(line.p1);
+    const y2 = series.priceToCoordinate(line.p2);
+    if (x1 === null || x2 === null || y1 === null || y2 === null) return;
+    ctx.save();
+    ctx.strokeStyle = line.color;
+    ctx.lineWidth = line.width ?? 1;
+    if (line.dash) ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+    if (line.label) this.label(ctx, line.label, (x1 + x2) / 2, (y1 + y2) / 2, line.color);
   }
 
   private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {
@@ -214,10 +266,17 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
 
   private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {
     const pad = 4;
+    const arabic = /[\u0600-\u06FF]/.test(text);
+    ctx.save();
+    ctx.font = this.font;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    if (arabic) ctx.direction = "rtl";
     const box = ctx.measureText(text).width;
     ctx.fillStyle = "rgba(7, 9, 13, 0.78)";
     ctx.fillRect(x, y - 8, box + pad * 2, 16);
     ctx.fillStyle = color;
-    ctx.fillText(text, x + pad, y);
+    ctx.fillText(text, arabic ? x + box + pad : x + pad, y);
+    ctx.restore();
   }
 }

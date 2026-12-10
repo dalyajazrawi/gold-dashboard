@@ -1,5 +1,6 @@
 import { closedCandles, dayStats, latestCandle, pivotFor, previousDay, resampleUtcDays, validCandle } from "./candles";
 import { chartZones } from "./entries";
+import { buildObFvgBos } from "./ob-fvg-bos";
 import { buildGaps, lastTrendChange } from "./gaps";
 import {
   buildBoxes,
@@ -135,6 +136,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     structure,
     zones,
     gaps,
+    obFvgBos: buildObFvgBos(chart),
     vwap,
     vwapMode: vwapAll.mode,
     range,
