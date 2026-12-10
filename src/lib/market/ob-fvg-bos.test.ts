@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildObFvgBos } from "./ob-fvg-bos";
+import { buildObFvgBos, farTargets } from "./ob-fvg-bos";
 import type { Candle } from "./types";
 
 const start = 1_700_000_000;
@@ -75,6 +75,19 @@ test("a break of a swing high draws a structure label and a bullish order block"
   candles.push(bar(33, 110.6, 110.8, block.low - 0.4, 110.2));
   assert.equal(buildObFvgBos(candles).boxes.some((box) => box.label?.startsWith("أوردر بلوك شراء")), false);
 });
+
+test("the first target stays between 1.5R and 2.5R, or falls back to 2R", () => {
+  const missed = farTargets("buy", 100, 97.5, [101, 103, 110, 116]);
+  assert.equal(missed[0].price, 105);
+  assert.ok(missed[0].price - 100 <= 6.25 + 1e-9);
+  const hit = farTargets("buy", 100, 96, [101, 107, 120]);
+  assert.equal(hit[0].price, 107);
+  assert.ok(hit.every((target, index) => index === 0 || target.price > targetsPrice(hit, index)));
+});
+
+function targetsPrice(targets: { price: number }[], index: number) {
+  return targets[index - 1].price;
+}
 
 test("at most three active bullish order blocks are drawn", () => {
   const candles = quiet(40);

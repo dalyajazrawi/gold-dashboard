@@ -1,5 +1,6 @@
 import { closedCandles, dayStats, latestCandle, pivotFor, previousDay, resampleUtcDays, validCandle } from "./candles";
 import { chartZones } from "./entries";
+import { SIGNAL_ENGINE, REQUIRE_BOS_ALIGNMENT } from "./engine";
 import { buildObFvgBos } from "./ob-fvg-bos";
 import { buildGaps, lastTrendChange } from "./gaps";
 import {
@@ -96,8 +97,25 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const boxes = buildBoxes(chart, structure.atr || 1, clusters);
   const dayStart = tradingDayStart(nowSec);
   const zoneSkips: ZoneSkip[] = [];
+  const levelSeeds = levels
+    .filter((level) =>
+      (level.kind === "pdh" || level.kind === "sessionHigh" || level.kind === "h4High" || level.kind === "eqHigh"
+        ? "buy"
+        : level.kind === "pdl" || level.kind === "sessionLow" || level.kind === "h4Low" || level.kind === "eqLow"
+          ? "sell"
+          : null) !== null,
+    )
+    .map((level) => ({
+      price: level.price,
+      time: level.formedAt,
+      direction: (level.kind === "pdh" || level.kind === "sessionHigh" || level.kind === "h4High" || level.kind === "eqHigh" ? "buy" : "sell") as "buy" | "sell",
+    }));
+  const obFvgBos = buildObFvgBos(chart, { requireTrend: REQUIRE_BOS_ALIGNMENT, levels: levelSeeds, minute: bundle.minute });
   const signals = buildSignals({
     fine,
+    chart,
+    engine: SIGNAL_ENGINE,
+    obSetups: obFvgBos.setups,
     levels,
     zones,
     gaps,
@@ -136,7 +154,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     structure,
     zones,
     gaps,
-    obFvgBos: buildObFvgBos(chart),
+    obFvgBos,
     vwap,
     vwapMode: vwapAll.mode,
     range,

@@ -10,7 +10,8 @@
  */
 
 import { closedCandles } from "./candles";
-import type { Candle } from "./types";
+import { windowsAround } from "./time";
+import type { Candle, SessionId, SignalTarget } from "./types";
 
 const PIVOT = 5;
 const SHOW_NEAREST = 3;
@@ -62,10 +63,25 @@ export type ObFvgMarker = {
   text: string;
 };
 
+export type ObFvgSetup = {
+  direction: "buy" | "sell";
+  trigger: "ob" | "fvg";
+  time: number;
+  entry: number;
+  stop: number;
+  targets: SignalTarget[];
+  session: SessionId;
+  /** True when the trade agrees with the latest كسر هيكل, or no break exists yet. */
+  withTrend: boolean;
+};
+
+export type LevelSeed = { price: number; time: number; direction: "buy" | "sell" };
+
 export type ObFvgBosModel = {
   boxes: ObFvgBox[];
   lines: ObFvgLine[];
   markers: ObFvgMarker[];
+  setups: ObFvgSetup[];
 };
 
 type Swing = { price: number; index: number; time: number };
@@ -91,9 +107,12 @@ type BosRec = { startIndex: number; endIndex: number; level: number; isBull: boo
 type EqRec = { startIndex: number; endIndex: number; level: number; isHigh: boolean };
 type RetestRec = { barIndex: number; isBull: boolean; obLeftIndex: number; obCreatedIndex: number };
 
-export function buildObFvgBos(candles: Candle[], options: { showInversion?: boolean } = {}): ObFvgBosModel {
+export function buildObFvgBos(
+  candles: Candle[],
+  options: { showInversion?: boolean; levels?: LevelSeed[]; requireTrend?: boolean; minute?: Candle[] } = {},
+): ObFvgBosModel {
   const closed = closedCandles(candles).filter((candle) => candle.closed);
-  if (closed.length < PIVOT * 2 + 2) return { boxes: [], lines: [], markers: [] };
+  if (closed.length < PIVOT * 2 + 2) return { boxes: [], lines: [], markers: [], setups: [] };
   const atr = runningAtr(closed, 14);
   const step = closed.length > 1 ? closed[closed.length - 1].time - closed[closed.length - 2].time : 300;
   const last = closed.length - 1;
@@ -107,6 +126,8 @@ export function buildObFvgBos(candles: Candle[], options: { showInversion?: bool
   const eqs: EqRec[] = [];
   const retests: RetestRec[] = [];
   const confluence: { index: number; isBull: boolean }[] = [];
+  const setups: ObFvgSetup[] = [];
+  const taken = new Set<string>();
 
   let sh: Swing | null = null;
   let sl: Swing | null = null;
@@ -118,6 +139,9 @@ export function buildObFvgBos(candles: Candle[], options: { showInversion?: bool
   let lastBearRetest = -1_000;
   let eqHigh: Swing | null = null;
   let eqLow: Swing | null = null;
+  let rangeHigh: number | null = null;
+  let rangeLow: number | null = null;
+  let lastBos: "buy" | "sell" | null = null;
 
   for (let index = 0; index < closed.length; index += 1) {
     const pivotHigh = pivotAt(closed, index, PIVOT, true);
@@ -131,11 +155,13 @@ export function buildObFvgBos(candles: Candle[], options: { showInversion?: bool
 
     if (prevBosBull && prevSh) {
       bos.unshift({ startIndex: prevSh.index, endIndex: index, level: prevSh.price, isBull: true });
+      lastBos = "buy";
       addBullOb(closed, obs, prevSh.index, index - 1);
       sh = null;
     }
     if (prevBosBear && prevSl) {
       bos.unshift({ startIndex: prevSl.index, endIndex: index, level: prevSl.price, isBull: false });
+      lastBos = "sell";
       addBearOb(closed, obs, prevSl.index, index - 1);
       sl = null;
     }
@@ -192,8 +218,15 @@ export function buildObFvgBos(candles: Candle[], options: { showInversion?: bool
       eqs.unshift({ startIndex: eqLow.index, endIndex: index, level: structureLow.price, isHigh: false });
     }
     while (eqs.length > 100) eqs.pop();
-    if (structureHigh) eqHigh = structureHigh;
-    if (structureLow) eqLow = structureLow;
+    if (structureHigh) {
+      eqHigh = structureHigh;
+      rangeHigh = structureHigh.price;
+    }
+    if (structureLow) {
+      eqLow = structureLow;
+      rangeLow = structureLow.price;
+    }
+    considerEntries(closed, index, step, atr[index], obs, fvgs, eqs, rangeHigh, rangeLow, lastBos, options.levels ?? [], options.minute ?? [], taken, setups, options.requireTrend === true);
 
     prevBosBull = bosBullNow;
     prevBosBear = bosBearNow;
@@ -201,7 +234,186 @@ export function buildObFvgBos(candles: Candle[], options: { showInversion?: bool
     prevSl = sl ? { ...sl } : null;
   }
 
-  return draw(closed, obs, fvgs, bos, eqs, retests, confluence, price, rightTime, fvgRight, step);
+  return { ...draw(closed, obs, fvgs, bos, eqs, retests, confluence, price, rightTime, fvgRight, step), setups };
+}
+
+function considerEntries(
+  candles: Candle[],
+  index: number,
+  step: number,
+  volatility: number | null,
+  obs: ObRec[],
+  fvgs: FvgRec[],
+  eqs: EqRec[],
+  rangeHigh: number | null,
+  rangeLow: number | null,
+  lastBos: "buy" | "sell" | null,
+  levels: LevelSeed[],
+  minute: Candle[],
+  taken: Set<string>,
+  setups: ObFvgSetup[],
+  requireTrend: boolean,
+) {
+  const candle = candles[index];
+  const quarter = step < 900 ? quarterBar(candles, index) : null;
+  const zones: { top: number; bottom: number; isBull: boolean; trigger: "ob" | "fvg"; key: string }[] = [];
+  for (const ob of nearest(obs, true, candle.close)) {
+    if (candle.time <= candles[ob.createdIndex]?.time) continue;
+    zones.push({ top: ob.top, bottom: ob.bottom, isBull: true, trigger: "ob", key: `${ob.leftIndex}:${ob.createdIndex}` });
+  }
+  for (const ob of nearest(obs, false, candle.close)) {
+    if (candle.time <= candles[ob.createdIndex]?.time) continue;
+    zones.push({ top: ob.top, bottom: ob.bottom, isBull: false, trigger: "ob", key: `${ob.leftIndex}:${ob.createdIndex}` });
+  }
+  for (const gap of fvgs) {
+    if (!gap.active || gap.isInversion || index <= gap.leftIndex + 2) continue;
+    zones.push({ top: gap.top, bottom: gap.bottom, isBull: gap.isBull, trigger: "fvg", key: `fvg-${gap.leftIndex}-${gap.top}` });
+  }
+  for (const zone of zones) {
+    const fiveTap = overlaps(candle, zone.top, zone.bottom);
+    const quarterTap = quarter ? overlaps(quarter, zone.top, zone.bottom) : false;
+    if (!fiveTap && !quarterTap) continue;
+    const from = fiveTap ? candle.time : quarter!.time;
+    const until = fiveTap ? candle.time + step : quarter!.time + 900;
+    const confirm = minuteRejection(minute, from, until, zone.top, zone.bottom, zone.isBull);
+    if (!confirm) continue;
+    tryZone(candles, index, confirm, zone.top, zone.bottom, zone.isBull, zone.trigger, zone.key, volatility, rangeHigh, rangeLow, lastBos, obs, fvgs, eqs, levels, taken, setups, requireTrend);
+  }
+}
+
+function tryZone(
+  candles: Candle[],
+  index: number,
+  candle: Candle,
+  top: number,
+  bottom: number,
+  isBull: boolean,
+  trigger: "ob" | "fvg",
+  key: string,
+  volatility: number | null,
+  rangeHigh: number | null,
+  rangeLow: number | null,
+  lastBos: "buy" | "sell" | null,
+  obs: ObRec[],
+  fvgs: FvgRec[],
+  eqs: EqRec[],
+  levels: LevelSeed[],
+  taken: Set<string>,
+  setups: ObFvgSetup[],
+  requireTrend: boolean,
+) {
+  const direction = isBull ? "buy" : "sell";
+  if (taken.has(`${trigger}:${key}`)) return;
+  const inside = candle.close <= top && candle.close >= bottom;
+  const rejected = isBull ? candle.close > candle.open : candle.close < candle.open;
+  if (!inside || !rejected) return;
+  const inPlace = placed(direction, isBull ? top : bottom, rangeHigh, rangeLow);
+  const withTrend = lastBos === null || lastBos === direction;
+  const wick = isBull ? candle.low : candle.high;
+  const pad = stopPad(volatility, wick, isBull, candles, index);
+  const stop = money(isBull ? wick - pad : wick + pad);
+  const entry = money(candle.close);
+  if (!inPlace || (requireTrend && !withTrend) || Math.abs(entry - stop) > 4) return;
+  if (isBull ? candle.low <= stop : candle.high >= stop) return;
+  const pools = oppositePools(direction, entry, candle.time, obs, fvgs, eqs, levels);
+  const targets = farTargets(direction, entry, stop, pools);
+  taken.add(`${trigger}:${key}`);
+  setups.push({ direction, trigger, time: candle.time, entry, stop, targets, session: sessionAt(candle.time), withTrend });
+}
+
+function overlaps(candle: Candle, top: number, bottom: number) {
+  return candle.high >= bottom && candle.low <= top;
+}
+
+function quarterBar(candles: Candle[], index: number): Candle | null {
+  const open = Math.floor(candles[index].time / 900) * 900;
+  const rows = candles.filter((candle) => candle.time >= open && candle.time <= candles[index].time);
+  if (rows.length < 2) return null;
+  return {
+    time: open,
+    open: rows[0].open,
+    high: Math.max(...rows.map((row) => row.high)),
+    low: Math.min(...rows.map((row) => row.low)),
+    close: rows[rows.length - 1].close,
+    volume: rows.reduce((sum, row) => sum + row.volume, 0),
+    closed: true,
+  };
+}
+
+function minuteRejection(minute: Candle[], from: number, until: number, top: number, bottom: number, isBull: boolean) {
+  for (const row of minute) {
+    if (!row.closed || row.time < from || row.time >= until) continue;
+    const inside = row.close <= top && row.close >= bottom;
+    const reject = isBull ? row.close > row.open : row.close < row.open;
+    if (inside && reject) return row;
+  }
+  return null;
+}
+
+function stopPad(volatility: number | null, wick: number, isBull: boolean, candles: Candle[], index: number) {
+  let pad = Math.min(3.5, Math.max(2.5, (volatility ?? 0) * 0.5));
+  const recent = candles.slice(Math.max(0, index - 5), index + 1);
+  if (isBull) {
+    const structure = Math.min(...recent.map((candle) => candle.low));
+    const need = wick - structure;
+    if (need > pad && need <= 3.5) pad = need;
+  } else {
+    const structure = Math.max(...recent.map((candle) => candle.high));
+    const need = structure - wick;
+    if (need > pad && need <= 3.5) pad = need;
+  }
+  return Math.min(3.5, pad);
+}
+
+function placed(direction: "buy" | "sell", edge: number, rangeHigh: number | null, rangeLow: number | null) {
+  if (rangeHigh === null || rangeLow === null || !(rangeHigh > rangeLow)) return true;
+  const middle = (rangeHigh + rangeLow) / 2;
+  return direction === "buy" ? edge <= middle : edge >= middle;
+}
+
+function oppositePools(direction: "buy" | "sell", entry: number, time: number, obs: ObRec[], fvgs: FvgRec[], eqs: EqRec[], levels: LevelSeed[]) {
+  const sign = direction === "buy" ? 1 : -1;
+  const prices: number[] = [];
+  const add = (price: number) => {
+    if ((price - entry) * sign > 0) prices.push(price);
+  };
+  for (const ob of obs) {
+    if (!ob.active || (direction === "buy") === ob.isBull) continue;
+    add(direction === "buy" ? ob.bottom : ob.top);
+  }
+  for (const gap of fvgs) {
+    if (!gap.active || gap.isInversion || (direction === "buy") === gap.isBull) continue;
+    add(direction === "buy" ? gap.bottom : gap.top);
+  }
+  for (const mark of eqs) {
+    if ((direction === "buy") !== mark.isHigh) continue;
+    add(mark.level);
+  }
+  for (const level of levels) {
+    if (level.time > time || level.direction !== direction) continue;
+    add(level.price);
+  }
+  return prices;
+}
+
+export function farTargets(direction: "buy" | "sell", entry: number, stop: number, pools: number[]): SignalTarget[] {
+  const risk = Math.abs(entry - stop);
+  const sign = direction === "buy" ? 1 : -1;
+  const distance = (price: number) => (price - entry) * sign;
+  const levels = [...new Set(pools.map((price) => money(price)))].filter((price) => distance(price) > 0).sort((a, b) => distance(a) - distance(b));
+  const firstBand = levels.filter((price) => distance(price) >= 1.5 * risk - 1e-9 && distance(price) <= 2.5 * risk + 1e-9);
+  const prices = [firstBand[0] ?? money(entry + sign * 2 * risk)];
+  for (const multiple of [3, 4, 5]) {
+    const previous = prices[prices.length - 1];
+    const cap = money(entry + sign * multiple * risk);
+    const next = levels.find((price) => distance(price) > distance(previous) + 1e-9 && distance(price) <= distance(cap) + 1e-9);
+    prices.push(next ?? (distance(cap) > distance(previous) + 1e-9 ? cap : money(previous + sign * risk)));
+  }
+  return prices.map((price) => ({
+    price,
+    rr: money(Math.abs(price - entry) / risk),
+    source: levels.includes(price) ? ("liquidity" as const) : ("r" as const),
+  }));
 }
 
 function draw(
@@ -216,7 +428,7 @@ function draw(
   rightTime: number,
   fvgRight: number,
   step: number,
-): ObFvgBosModel {
+): Omit<ObFvgBosModel, "setups"> {
   const boxes: ObFvgBox[] = [];
   const lines: ObFvgLine[] = [];
   const markers: ObFvgMarker[] = [];
@@ -526,6 +738,17 @@ function runningAtr(candles: Candle[], period: number): Array<number | null> {
     }
   }
   return values;
+}
+
+function money(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function sessionAt(time: number): SessionId {
+  const windows = windowsAround(time, 2, 1)
+    .filter((window) => time >= window.start && time < window.end)
+    .sort((a, b) => b.start - a.start);
+  return windows[0]?.id ?? "usMorning";
 }
 
 function up(candle: Candle) {

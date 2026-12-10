@@ -1,4 +1,5 @@
 import { findSetups } from "./entries";
+import type { ObFvgSetup } from "./ob-fvg-bos";
 import type {
   Candle,
   DealingRange,
@@ -373,6 +374,10 @@ export function buildSignals(input: {
   fine: Candle[];
   /** Closed 1-minute bars used only to confirm a zone. */
   minute?: Candle[];
+  /** Chart candles. The order-block engine reads these, because they are the candles on screen. */
+  chart?: Candle[];
+  engine?: "v13" | "obfvg";
+  obSetups?: ObFvgSetup[];
   levels: LiquidityLevel[];
   zones: Zone[];
   gaps: Gap[];
@@ -385,12 +390,16 @@ export function buildSignals(input: {
   orbs?: Orb[];
   zoneSkips?: ZoneSkip[];
 }): Signal[] {
-  const candles = input.fine.filter((candle) => Number.isFinite(candle.close));
-  const setups = findSetups(candles, input.minute ?? []);
+  const useBlocks = input.engine === "obfvg";
+  const candles = (useBlocks && input.minute?.length ? input.minute : useBlocks ? input.chart ?? input.fine : input.fine).filter((candle) => Number.isFinite(candle.close));
+  const setups = useBlocks
+    ? (input.obSetups ?? []).map((setup) => ({ ...setup, wick: setup.stop }))
+    : findSetups(candles, input.minute ?? []);
   const signals: Signal[] = [];
   for (const setup of setups) {
     const open = signals[signals.length - 1];
-    const handingOff = Boolean(open && !tradeFinished(open));
+    if (useBlocks && open && !tradeFinished(open)) continue;
+    const handingOff = !useBlocks && Boolean(open && !tradeFinished(open));
     if (handingOff && open) {
       const reached = open.targetHitAt[0];
       if (setup.direction === open.direction || reached === undefined || setup.time < reached) continue;
@@ -407,7 +416,7 @@ export function buildSignals(input: {
         entry: setup.entry,
         stop: setup.stop,
         targets: setup.targets,
-        trend: "flat",
+        trend: useBlocks && "withTrend" in setup && setup.withTrend ? (setup.direction === "buy" ? "up" : "down") : "flat",
         trigger: setup.trigger,
       },
       candles,
