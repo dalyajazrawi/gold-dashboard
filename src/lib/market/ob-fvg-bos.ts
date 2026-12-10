@@ -28,8 +28,12 @@ const TEAL = "rgba(0, 137, 123, 0.45)";
 const RED = "rgba(242, 54, 69, 0.45)";
 const VD_TEAL = "rgba(0, 137, 123, 0.40)";
 const VD_RED = "rgba(242, 54, 69, 0.40)";
-const LIME = "rgba(0, 230, 118, 0.22)";
-const ORANGE = "rgba(255, 152, 0, 0.22)";
+const LIME = "rgba(0, 230, 118, 0.40)";
+const ORANGE = "rgba(255, 152, 0, 0.42)";
+const LIME_EDGE = "rgba(0, 230, 118, 0.95)";
+const ORANGE_EDGE = "rgba(255, 183, 77, 0.95)";
+const TEAL_EDGE = "rgba(0, 137, 123, 0.95)";
+const RED_EDGE = "rgba(242, 54, 69, 0.95)";
 const POC = "rgba(255, 235, 59, 0.95)";
 const LIME_LINE = "rgba(0, 230, 118, 1)";
 const RED_LINE = "rgba(242, 54, 69, 1)";
@@ -40,8 +44,13 @@ export type ObFvgBox = {
   high: number;
   low: number;
   fill: string;
+  stroke?: string;
   label?: string;
   labelCenter?: boolean;
+  /** Draw the name at the right end, just outside the box, instead of over the candles. */
+  labelEnd?: boolean;
+  /** Keep the box running to the right edge of the pane while it is still open. */
+  extendRight?: boolean;
 };
 
 export type ObFvgLine = {
@@ -53,6 +62,7 @@ export type ObFvgLine = {
   dash?: boolean;
   width?: number;
   label?: string;
+  extendRight?: boolean;
 };
 
 export type ObFvgMarker = {
@@ -440,15 +450,16 @@ function draw(
     const t1 = candles[ob.leftIndex].time;
     const split = ob.hasDelta ? VD_TEAL : TEAL;
     const bearFill = ob.hasDelta ? VD_RED : RED;
+    const edge = ob.isBull ? TEAL_EDGE : RED_EDGE;
     if (ob.hasDelta) {
       const span = Math.max(rightTime - t1, step);
       const cut = t1 + span * (ob.bullPct / 100);
-      boxes.push({ t1, t2: Math.max(cut, t1), high: ob.top, low: ob.bottom, fill: split });
-      boxes.push({ t1: Math.min(cut, rightTime), t2: rightTime, high: ob.top, low: ob.bottom, fill: bearFill });
+      boxes.push({ t1, t2: Math.max(cut, t1), high: ob.top, low: ob.bottom, fill: split, stroke: edge });
+      boxes.push({ t1: Math.min(cut, rightTime), t2: rightTime, high: ob.top, low: ob.bottom, fill: bearFill, stroke: edge, extendRight: true });
     } else {
-      boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: ob.isBull ? TEAL : RED });
+      boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: ob.isBull ? TEAL : RED, stroke: edge, extendRight: true });
     }
-    boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: "rgba(0,0,0,0)", label: obLabel(ob), labelCenter: true });
+    boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: "rgba(0,0,0,0)", label: obLabel(ob), labelEnd: true, extendRight: true });
     if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: rightTime, p2: ob.poc, color: POC, dash: true, width: 1 });
   }
 
@@ -456,17 +467,20 @@ function draw(
     if (!gap.active) continue;
     const t1 = candles[gap.leftIndex].time;
     const mid = (gap.top + gap.bottom) / 2;
+    const bullGap = gap.isBull;
     boxes.push({
       t1,
       t2: fvgRight,
       high: gap.top,
       low: gap.bottom,
-      fill: gap.isInversion ? (gap.isBull ? "rgba(0, 137, 123, 0.18)" : "rgba(242, 54, 69, 0.18)") : gap.isBull ? LIME : ORANGE,
-      label: gap.isInversion ? "فجوة معكوسة" : gap.isBull ? "فجوة شراء" : "فجوة بيع",
-      labelCenter: true,
+      fill: gap.isInversion ? (bullGap ? "rgba(0, 137, 123, 0.38)" : "rgba(242, 54, 69, 0.38)") : bullGap ? LIME : ORANGE,
+      stroke: gap.isInversion ? (bullGap ? TEAL_EDGE : RED_EDGE) : bullGap ? LIME_EDGE : ORANGE_EDGE,
+      label: gap.isInversion ? "فجوة معكوسة" : bullGap ? "فجوة شراء" : "فجوة بيع",
+      labelEnd: true,
+      extendRight: true,
     });
     if (!gap.isInversion) {
-      lines.push({ t1, p1: mid, t2: fvgRight, p2: mid, color: gap.isBull ? LIME_LINE : "rgba(255, 152, 0, 0.8)", dash: true, width: 1 });
+      lines.push({ t1, p1: mid, t2: fvgRight, p2: mid, color: bullGap ? LIME_LINE : "rgba(255, 152, 0, 0.95)", dash: true, width: 1, extendRight: true });
     }
   }
 

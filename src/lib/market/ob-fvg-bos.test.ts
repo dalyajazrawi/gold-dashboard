@@ -23,6 +23,9 @@ test("a same-direction gap is labeled in Arabic and a close through it removes i
   assert.ok(gap);
   assert.equal(gap?.low, 101);
   assert.equal(gap?.high, 103);
+  assert.equal(gap?.extendRight, true);
+  assert.equal(gap?.labelEnd, true);
+  assert.ok(gap?.stroke);
   assert.ok(open.lines.some((line) => line.p1 === 102 && line.dash));
   const closed = [...candles, bar(23, 103.6, 103.8, 100, 100.5)];
   assert.equal(

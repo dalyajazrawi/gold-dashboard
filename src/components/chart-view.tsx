@@ -261,8 +261,11 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
         p1: box.high,
         p2: box.low,
         fill: box.fill,
+        stroke: box.stroke,
         label: box.label,
         labelCenter: box.labelCenter,
+        labelEnd: box.labelEnd,
+        extendRight: box.extendRight,
       });
     }
     for (const mark of analysis.obFvgBos.markers) {

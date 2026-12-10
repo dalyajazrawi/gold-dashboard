@@ -19,6 +19,10 @@ export type Shade = {
   stroke?: string;
   label?: string;
   labelCenter?: boolean;
+  /** Name sits at the right end of the box, just outside it, instead of over the candles. */
+  labelEnd?: boolean;
+  /** Run the rectangle to the right edge of the pane. */
+  extendRight?: boolean;
   fullWidth?: boolean;
   behind?: boolean;
   mid?: boolean;
@@ -33,6 +37,7 @@ export type OverlayLine = {
   dash?: boolean;
   width?: number;
   label?: string;
+  extendRight?: boolean;
 };
 
 export type Band = {
@@ -61,6 +66,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private candles: CandleTime[] = [];
   private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
+  private endLabels: { text: string; x: number; prefer: number }[] = [];
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -152,11 +158,12 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       }
       for (const shade of this.shades) {
         if (Boolean(shade.behind) !== behind) continue;
-        this.rect(ctx, shade, width);
+        this.rect(ctx, shade, width, behind);
       }
       if (!behind) {
-        for (const line of this.lines) this.segment(ctx, line);
+        for (const line of this.lines) this.segment(ctx, line, width);
         for (const tag of this.glow) this.glowLabel(ctx, tag, width);
+        this.flushEndLabels(ctx, height);
       }
       ctx.restore();
     });
@@ -174,7 +181,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     if (band.label) this.label(ctx, band.label, left + 4, 14, "#e0b15a");
   }
 
-  private rect(ctx: CanvasRenderingContext2D, shade: Shade, width: number) {
+  private rect(ctx: CanvasRenderingContext2D, shade: Shade, width: number, behind: boolean) {
     const series = this.series;
     if (!series) return;
     const y1 = series.priceToCoordinate(shade.p1);
@@ -186,7 +193,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     let right = width;
     if (!shade.fullWidth) {
       const x1 = this.xOf(shade.t1);
-      const x2 = this.xOf(shade.t2);
+      const x2 = shade.extendRight ? width : this.xOf(shade.t2);
       if (x1 === null || x2 === null) return;
       left = Math.min(x1, x2);
       right = Math.max(x1, x2);
@@ -212,35 +219,80 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.restore();
       }
     }
-    if (shade.label) {
-      ctx.save();
-      ctx.font = this.font;
-      const wide = ctx.measureText(shade.label).width + 16;
-      ctx.restore();
-      const x = shade.labelCenter ? left + Math.max(4, (right - left - wide) / 2) : Math.max(left + 4, 4);
-      const y = shade.labelCenter ? top + (bottom - top) / 2 : top + 11;
-      this.label(ctx, shade.label, x, y, "#f7fafc");
+    if (shade.label && !behind) {
+      if (shade.labelEnd) this.queueEndLabel(ctx, shade.label, left, right, top, bottom, width);
+      else {
+        ctx.save();
+        ctx.font = this.font;
+        const wide = ctx.measureText(shade.label).width + 16;
+        ctx.restore();
+        const x = shade.labelCenter ? left + Math.max(4, (right - left - wide) / 2) : Math.max(left + 4, 4);
+        const y = shade.labelCenter ? top + (bottom - top) / 2 : top + 11;
+        this.label(ctx, shade.label, x, y, "#f7fafc");
+      }
     }
   }
 
-  private segment(ctx: CanvasRenderingContext2D, line: OverlayLine) {
+  private queueEndLabel(ctx: CanvasRenderingContext2D, text: string, left: number, right: number, top: number, bottom: number, width: number) {
+    ctx.save();
+    ctx.font = this.endFont();
+    if (/[\u0600-\u06FF]/.test(text)) ctx.direction = "rtl";
+    const wide = ctx.measureText(text).width + 12;
+    ctx.restore();
+    const edge = Math.min(right, width);
+    const x = Math.max(left + 2, Math.min(edge - wide - 4, width - wide - 4));
+    const above = top - 12;
+    const prefer = above >= 10 ? above : bottom + 12;
+    this.endLabels.push({ text, x, prefer });
+  }
+
+  private flushEndLabels(ctx: CanvasRenderingContext2D, height: number) {
+    const pending = this.endLabels.splice(0);
+    const gap = 18;
+    const placed: number[] = [];
+    for (const item of [...pending].sort((a, b) => a.prefer - b.prefer)) {
+      let y = Math.max(10, Math.min(height - 10, item.prefer));
+      for (let step = 0; step < 16 && placed.some((used) => Math.abs(used - y) < gap); step += 1) {
+        const hop = Math.ceil((step + 1) / 2) * gap;
+        const down = item.prefer + hop;
+        const up = item.prefer - hop;
+        const next = step % 2 === 0 ? down : up;
+        if (next >= 10 && next <= height - 10) y = next;
+      }
+      let guard = 0;
+      while (placed.some((used) => Math.abs(used - y) < gap) && guard < 24) {
+        y = Math.min(height - 10, y + gap);
+        guard += 1;
+      }
+      placed.push(y);
+      this.label(ctx, item.text, item.x, y, "#f7fafc", true);
+    }
+  }
+
+  private endFont() {
+    return this.font.replace(/^\d+(\.\d+)?px/, "12px");
+  }
+
+  private segment(ctx: CanvasRenderingContext2D, line: OverlayLine, width: number) {
     const series = this.series;
     if (!series) return;
     const x1 = this.xOf(line.t1);
     const x2 = this.xOf(line.t2);
     const y1 = series.priceToCoordinate(line.p1);
     const y2 = series.priceToCoordinate(line.p2);
-    if (x1 === null || x2 === null || y1 === null || y2 === null) return;
+    if (x1 === null || y1 === null || y2 === null) return;
+    const xEnd = line.extendRight ? width : x2;
+    if (xEnd === null) return;
     ctx.save();
     ctx.strokeStyle = line.color;
     ctx.lineWidth = line.width ?? 1;
     if (line.dash) ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
+    ctx.lineTo(xEnd, line.extendRight ? y1 : y2);
     ctx.stroke();
     ctx.restore();
-    if (line.label) this.label(ctx, line.label, (x1 + x2) / 2, (y1 + y2) / 2, line.color);
+    if (line.label) this.label(ctx, line.label, (x1 + xEnd) / 2, (y1 + (line.extendRight ? y1 : y2)) / 2, line.color);
   }
 
   private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {
@@ -264,19 +316,30 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.restore();
   }
 
-  private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {
-    const pad = 4;
+  private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, strong = false) {
+    const pad = strong ? 6 : 4;
     const arabic = /[\u0600-\u06FF]/.test(text);
     ctx.save();
-    ctx.font = this.font;
+    ctx.font = strong ? this.endFont() : this.font;
     ctx.textBaseline = "middle";
-    ctx.textAlign = "left";
-    if (arabic) ctx.direction = "rtl";
+    ctx.direction = arabic ? "rtl" : "ltr";
     const box = ctx.measureText(text).width;
-    ctx.fillStyle = "rgba(7, 9, 13, 0.78)";
-    ctx.fillRect(x, y - 8, box + pad * 2, 16);
+    const height = 16;
+    ctx.fillStyle = strong ? "rgba(7, 9, 13, 0.9)" : "rgba(7, 9, 13, 0.78)";
+    ctx.fillRect(x, y - height / 2, box + pad * 2, height);
+    if (strong) {
+      ctx.strokeStyle = "rgba(247, 250, 252, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y - height / 2 + 0.5, Math.max(0, box + pad * 2 - 1), height - 1);
+    }
     ctx.fillStyle = color;
-    ctx.fillText(text, arabic ? x + box + pad : x + pad, y);
+    if (arabic) {
+      ctx.textAlign = "right";
+      ctx.fillText(text, x + box + pad, y);
+    } else {
+      ctx.textAlign = "left";
+      ctx.fillText(text, x + pad, y);
+    }
     ctx.restore();
   }
 }
