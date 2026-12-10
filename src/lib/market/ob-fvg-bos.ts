@@ -20,8 +20,6 @@ const NEAR_PRICE = 80;
 /** Filled zones kept on the chart, nearest first. Open zones are not counted against this. */
 const MITIGATED_DRAWN = 4;
 const EXTEND_BARS = 10;
-/** Open zones stop this many bars after they form, or at the latest candle if that is sooner. */
-const ZONE_BARS = 20;
 const DOMINANT_MIN = 0;
 const FVG_SENSITIVITY = 5;
 const FVG_STORED = 20;
@@ -57,6 +55,8 @@ export type ObFvgBox = {
   labelEnd?: boolean;
   /** Keep the box running to the right edge of the pane while it is still open. */
   extendRight?: boolean;
+  /** Still unmitigated. The rectangle ends at the current bar, not past it. */
+  open?: boolean;
 };
 
 export type ObFvgLine = {
@@ -70,6 +70,7 @@ export type ObFvgLine = {
   label?: string;
   extendRight?: boolean;
   labelEnd?: boolean;
+  labelPriority?: number;
 };
 
 export type ObFvgMarker = {
@@ -137,7 +138,7 @@ type RetestRec = { barIndex: number; isBull: boolean; obLeftIndex: number; obCre
 
 export function buildObFvgBos(
   candles: Candle[],
-  options: { showInversion?: boolean; levels?: LevelSeed[]; requireTrend?: boolean; minute?: Candle[] } = {},
+  options: { showInversion?: boolean; levels?: LevelSeed[]; requireTrend?: boolean; minute?: Candle[]; retain?: number } = {},
 ): ObFvgBosModel {
   const closed = closedCandles(candles).filter((candle) => candle.closed);
   if (closed.length < PIVOT * 2 + 2) return { boxes: [], lines: [], markers: [], setups: [] };
@@ -148,6 +149,8 @@ export function buildObFvgBos(
   const fvgRight = closed[last].time + step;
   const price = closed[last].close;
 
+  const fvgKeep = options.retain ?? FVG_STORED;
+  const obKeep = options.retain ?? OB_STORED;
   const obs: ObRec[] = [];
   const fvgs: FvgRec[] = [];
   const bos: BosRec[] = [];
@@ -184,13 +187,13 @@ export function buildObFvgBos(
     if (prevBosBull && prevSh) {
       bos.unshift({ startIndex: prevSh.index, endIndex: index, level: prevSh.price, isBull: true });
       lastBos = "buy";
-      addBullOb(closed, obs, prevSh.index, index - 1);
+      addBullOb(closed, obs, prevSh.index, index - 1, obKeep);
       sh = null;
     }
     if (prevBosBear && prevSl) {
       bos.unshift({ startIndex: prevSl.index, endIndex: index, level: prevSl.price, isBull: false });
       lastBos = "sell";
-      addBearOb(closed, obs, prevSl.index, index - 1);
+      addBearOb(closed, obs, prevSl.index, index - 1, obKeep);
       sl = null;
     }
     while (bos.length > 100) bos.pop();
@@ -232,7 +235,7 @@ export function buildObFvgBos(
       }
     }
     for (const gap of inverted) fvgs.unshift(gap);
-    while (fvgs.length > FVG_STORED) fvgs.pop();
+    while (fvgs.length > fvgKeep) fvgs.pop();
 
     if (newBull && recentFvg(fvgs, true, index)) confluence.push({ index, isBull: true });
     if (newBear && recentFvg(fvgs, false, index)) confluence.push({ index, isBull: false });
@@ -480,6 +483,7 @@ function draw(
         low: ob.bottom,
         fill: bearFill,
         stroke: edge,
+        open: ended.open,
       });
     } else {
       boxes.push({
@@ -489,6 +493,7 @@ function draw(
         low: ob.bottom,
         fill: fade(ob.isBull ? TEAL : RED, ended.open),
         stroke: edge,
+        open: ended.open,
       });
     }
     boxes.push({
@@ -499,6 +504,7 @@ function draw(
       fill: "rgba(0,0,0,0)",
       label: obLabel(ob),
       labelEnd: true,
+      open: ended.open,
     });
     if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: ended.time, p2: ob.poc, color: POC, dash: true, width: 1 });
   }
@@ -520,6 +526,7 @@ function draw(
       stroke: fade(stroke, ended.open),
       label: gap.isInversion ? "فجوة معكوسة" : bullGap ? "فجوة شراء" : "فجوة بيع",
       labelEnd: true,
+      open: ended.open,
     });
     if (!gap.isInversion) {
       lines.push({
@@ -598,7 +605,7 @@ function obLabel(ob: ObRec) {
   return `${name}  ${ob.bullPct}%/${ob.bearPct}%  ${formatVol(ob.totalVol)}`;
 }
 
-function addBullOb(candles: Candle[], obs: ObRec[], from: number, to: number) {
+function addBullOb(candles: Candle[], obs: ObRec[], from: number, to: number, limit = OB_STORED) {
   const touched = volumePoc(candles, from, to);
   if (!touched) return;
   let best: number | null = null;
@@ -611,10 +618,10 @@ function addBullOb(candles: Candle[], obs: ObRec[], from: number, to: number) {
   }
   if (best === null || hasGap(candles, best, to, true) || overlapsOb(obs, candles[best].high, candles[best].low)) return;
   obs.unshift(seed(candles, best, to, true, touched));
-  prune(obs, candles.length - 1);
+  prune(obs, candles.length - 1, limit);
 }
 
-function addBearOb(candles: Candle[], obs: ObRec[], from: number, to: number) {
+function addBearOb(candles: Candle[], obs: ObRec[], from: number, to: number, limit = OB_STORED) {
   const touched = volumePoc(candles, from, to);
   if (!touched) return;
   let best: number | null = null;
@@ -627,7 +634,7 @@ function addBearOb(candles: Candle[], obs: ObRec[], from: number, to: number) {
   }
   if (best === null || hasGap(candles, best, to, false) || overlapsOb(obs, candles[best].high, candles[best].low)) return;
   obs.unshift(seed(candles, best, to, false, touched));
-  prune(obs, candles.length - 1);
+  prune(obs, candles.length - 1, limit);
 }
 
 function seed(candles: Candle[], left: number, created: number, isBull: boolean, touched: PocVol): ObRec {
@@ -703,7 +710,7 @@ function chartZones<T>(
 function zoneEnd(candles: Candle[], mitigatedIndex: number | undefined, origin: number, step: number) {
   const last = candles[candles.length - 1]?.time ?? origin;
   if (mitigatedIndex !== undefined) return { time: candles[mitigatedIndex]?.time ?? last, open: false };
-  return { time: Math.min(origin + step * ZONE_BARS, last), open: true };
+  return { time: last + step, open: true };
 }
 
 function fade(color: string, open: boolean) {
@@ -793,11 +800,11 @@ function volumePoc(candles: Candle[], from: number, to: number): PocVol | null {
   return { poc, total, bull, bear };
 }
 
-function prune(obs: ObRec[], lastIndex: number) {
+function prune(obs: ObRec[], lastIndex: number, limit = OB_STORED) {
   for (let index = obs.length - 1; index >= 0; index -= 1) {
     if (obs[index].leftIndex < lastIndex - 4999) obs.splice(index, 1);
   }
-  while (obs.length > OB_STORED) {
+  while (obs.length > limit) {
     let inactive = -1;
     for (let index = obs.length - 1; index >= 0; index -= 1) {
       if (!obs[index].active) {

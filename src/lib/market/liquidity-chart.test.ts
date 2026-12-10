@@ -50,7 +50,7 @@ test("a closed sweep removes that level and the next unswept one takes its place
 
 test("a live session high and a new swing become the nearest levels without touching the signal list", () => {
   const engine = [
-    level({ id: "pdh", price: 130, kind: "pdh", side: "buy", formedAt: 1 }),
+    level({ id: "pdh", price: 112, kind: "pdh", side: "buy", formedAt: 1 }),
     level({ id: "pdl", price: 70, kind: "pdl", side: "sell", formedAt: 1 }),
   ];
   const candles = [
@@ -76,5 +76,5 @@ test("a live session high and a new swing become the nearest levels without touc
   markHits(candidates, [[candle(2_200, 109, 103, 108.5)]]);
   const rolled = chartLiquidity(candidates, 108.5);
   assert.equal(rolled.above?.id, "pdh");
-  assert.notEqual(rolled.above?.price, 108);
+  assert.equal(rolled.above?.price, 112);
 });

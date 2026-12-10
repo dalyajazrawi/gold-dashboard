@@ -199,6 +199,13 @@ const LEVEL_RANK: Record<LiquidityLevel["kind"], number> = {
   h4Low: 3,
   swingHigh: 4,
   swingLow: 4,
+  dailyHigh: 3,
+  dailyLow: 3,
+  weekHigh: 1,
+  weekLow: 1,
+  monthHigh: 1,
+  monthLow: 1,
+  round: 8,
 };
 
 function uniquePrices(levels: LiquidityLevel[], tolerance = 0.3) {
@@ -296,12 +303,32 @@ export function displayLiquidityCandidates(input: {
   return [...input.levels, ...extras];
 }
 
+function roundLevel(price: number, side: "buy" | "sell"): LiquidityLevel {
+  return { id: `round-${side}-${price}`, price, kind: "round", side, formedAt: 0, hit: false };
+}
+
 export function chartLiquidity(levels: LiquidityLevel[], price: number) {
-  const open = uniquePrices(levels).filter((item) => !item.hit);
-  const above = open.filter((item) => item.price > price + 0.05).sort((a, b) => a.price - b.price)[0] ?? null;
-  const below = open.filter((item) => item.price < price - 0.05).sort((a, b) => b.price - a.price)[0] ?? null;
+  const pick = (source: LiquidityLevel[]) => {
+    const open = uniquePrices(source).filter((item) => !item.hit);
+    const above = open.filter((item) => item.price > price + 0.05).sort((a, b) => a.price - b.price)[0] ?? null;
+    const below = open.filter((item) => item.price < price - 0.05).sort((a, b) => b.price - a.price)[0] ?? null;
+    return { above, below };
+  };
+  const real = pick(levels.filter((item) => item.kind !== "round"));
+  const aboveDist = real.above ? real.above.price - price : Number.POSITIVE_INFINITY;
+  const belowDist = real.below ? price - real.below.price : Number.POSITIVE_INFINITY;
+  const extras: LiquidityLevel[] = [];
+  if (aboveDist > 15) {
+    const round = Math.ceil((price + 0.01) / 10) * 10;
+    if (round - price > 0.2 && round - price < aboveDist) extras.push(roundLevel(round, "buy"));
+  }
+  if (belowDist > 15) {
+    const round = Math.floor((price - 0.01) / 10) * 10;
+    if (price - round > 0.2 && price - round < belowDist) extras.push(roundLevel(round, "sell"));
+  }
+  const chosen = pick([...levels, ...extras]);
   const swept = [...levels].filter((item) => item.hit && item.hitAt !== undefined).sort((a, b) => (b.hitAt ?? 0) - (a.hitAt ?? 0))[0] ?? null;
-  return { above, below, swept };
+  return { above: chosen.above, below: chosen.below, swept };
 }
 
 export function displayLevels(levels: LiquidityLevel[], trend: Trend, price: number, dayStart: number) {

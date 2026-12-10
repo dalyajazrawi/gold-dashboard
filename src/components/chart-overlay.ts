@@ -40,6 +40,8 @@ export type OverlayLine = {
   extendRight?: boolean;
   /** Pill sits at the right edge of the pane, off the candles. */
   labelEnd?: boolean;
+  /** Lower numbers are drawn first, so a liquidity pill keeps its place among zone names. */
+  labelPriority?: number;
 };
 
 export type Band = {
@@ -68,7 +70,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private candles: CandleTime[] = [];
   private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
-  private endLabels: { text: string; x: number; y: number; w: number; minY: number; maxY: number }[] = [];
+  private endLabels: { text: string; x: number; y: number; w: number; minY: number; maxY: number; priority: number }[] = [];
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
   private readonly onView = () => this.requestUpdate?.();
   private unsubs: Array<() => void> = [];
@@ -236,8 +238,8 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.restore();
       }
     }
-    if (shade.label && !behind) {
-      if (shade.labelEnd) this.anchorLabel(ctx, shade.label, left, right, top, bottom, width, height);
+      if (shade.label && !behind) {
+      if (shade.labelEnd) this.anchorLabel(ctx, shade.label, left, right, top, bottom, width, height, 1);
       else {
         ctx.save();
         ctx.font = this.font;
@@ -260,24 +262,28 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     boxBottom: number,
     width: number,
     height: number,
+    priority = 1,
   ) {
     if (boxRight < 0 || boxLeft > width || boxBottom < 0 || boxTop > height) return;
+    const visibleTop = Math.max(boxTop, 8);
+    const visibleBottom = Math.min(boxBottom, height - 8);
+    if (visibleBottom <= visibleTop) return;
     ctx.save();
     ctx.font = this.endFont();
     if (/[\u0600-\u06FF]/.test(text)) ctx.direction = "rtl";
     const pillW = ctx.measureText(text).width + 12;
     ctx.restore();
     const axisGap = 16;
-    const mid = (boxTop + boxBottom) / 2;
+    const mid = (visibleTop + visibleBottom) / 2;
     let x = boxRight + 4;
-    if (x + pillW > width - axisGap) x = boxRight - pillW - 2;
+    if (x + pillW > width - axisGap) x = Math.min(boxRight, width - axisGap) - pillW - 2;
     if (x < Math.max(boxLeft, 4)) x = Math.max(boxLeft, 4);
-    if (x + pillW > width - axisGap || x > boxRight + 6) return;
+    if (x + pillW > width - axisGap) return;
     const row = 14;
     const minY = Math.max(row, mid - row);
     const maxY = Math.min(height - row, mid + row);
     if (maxY < minY) return;
-    this.endLabels.push({ text, x, y: Math.max(minY, Math.min(maxY, mid)), w: pillW, minY, maxY });
+    this.endLabels.push({ text, x, y: Math.max(minY, Math.min(maxY, mid)), w: pillW, minY, maxY, priority });
   }
 
   private flushEndLabels(ctx: CanvasRenderingContext2D) {
@@ -286,7 +292,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     const gap = 14;
     const overlaps = (item: (typeof pending)[number], y: number) =>
       placed.some((pill) => Math.abs(pill.y - y) < gap && item.x < pill.x + pill.w && item.x + item.w > pill.x);
-    for (const item of [...pending].sort((a, b) => a.y - b.y)) {
+    for (const item of [...pending].sort((a, b) => a.priority - b.priority || a.y - b.y)) {
       const options = [item.y, item.y - gap, item.y + gap];
       const y = options.find((option) => option >= item.minY && option <= item.maxY && !overlaps(item, option));
       if (y === undefined) continue;
@@ -322,8 +328,9 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     const y = line.extendRight ? y1 : (y1 + y2) / 2;
     const left = Math.min(x1, xEnd);
     const right = Math.max(x1, xEnd);
-    if (line.labelEnd) this.anchorLabel(ctx, line.label, left, right, y - 8, y + 8, width, height);
-    else this.anchorLabel(ctx, line.label, left, right, y - 10, y + 10, width, height);
+    const priority = line.labelPriority ?? 1;
+    if (line.labelEnd) this.anchorLabel(ctx, line.label, left, right, y - 8, y + 8, width, height, priority);
+    else this.anchorLabel(ctx, line.label, left, right, y - 10, y + 10, width, height, priority);
   }
 
   private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {

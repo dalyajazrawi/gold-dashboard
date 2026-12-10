@@ -1,6 +1,7 @@
 import { closedCandles, dayStats, latestCandle, pivotFor, previousDay, resampleUtcDays, validCandle } from "./candles";
 import { chartZones } from "./entries";
 import { SIGNAL_ENGINE, REQUIRE_BOS_ALIGNMENT } from "./engine";
+import { higherLiquidity, higherZones } from "./higher-display";
 import { buildObFvgBos } from "./ob-fvg-bos";
 import { buildGaps, lastTrendChange } from "./gaps";
 import {
@@ -137,15 +138,23 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const projection = price === null ? { path: [], mode: "flat" as const } : projectPath(levels, structure.trend, live);
   const nearest = price === null ? null : pickNearest(levels, structure.trend, live);
   const shown = price === null ? { chart: [], table: [] } : displayLevels(levels, structure.trend, live, dayStart);
-  const closedPrice = closedCandles(chart).at(-1)?.close ?? live;
-  const liquidityCandidates = displayLiquidityCandidates({
-    levels,
-    candles: chart,
-    swings: structure.swings,
-    sessions,
-    nowSec,
-  });
+  const closedRows = closedCandles(chart).filter((candle) => candle.closed);
+  const closedPrice = closedRows.at(-1)?.close ?? live;
+  const chartStep = closedRows.length > 1 ? closedRows[closedRows.length - 1].time - closedRows[closedRows.length - 2].time : 300;
+  const chartEnd = (closedRows.at(-1)?.time ?? nowSec) + chartStep;
+  const longH4 = bundle.zoneH4?.length ? bundle.zoneH4 : h4;
+  const liquidityCandidates = [
+    ...displayLiquidityCandidates({
+      levels,
+      candles: chart,
+      swings: structure.swings,
+      sessions,
+      nowSec,
+    }),
+    ...higherLiquidity(bundle.daily ?? [], longH4, chart),
+  ];
   const liquidity = price === null ? { above: null, below: null, swept: null } : chartLiquidity(liquidityCandidates, closedPrice);
+  const htfBoxes = price === null ? [] : higherZones(bundle.daily ?? [], longH4, closedPrice, chartEnd);
   const invalidation =
     structure.trend === "up" && structure.protectedLow !== null
       ? { price: structure.protectedLow, side: "below" as const }
@@ -165,7 +174,7 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     structure,
     zones,
     gaps,
-    obFvgBos,
+    obFvgBos: { ...obFvgBos, boxes: [...obFvgBos.boxes, ...htfBoxes] },
     vwap,
     vwapMode: vwapAll.mode,
     range,

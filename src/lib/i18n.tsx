@@ -516,6 +516,20 @@ export function levelReason(level: Pick<LiquidityLevel, "kind" | "session">, lan
         return "قمة سوينغ";
       case "swingLow":
         return "قاع سوينغ";
+      case "dailyHigh":
+        return "قمة يومية";
+      case "dailyLow":
+        return "قاع يومي";
+      case "weekHigh":
+        return "قمة أسبوعية";
+      case "weekLow":
+        return "قاع أسبوعي";
+      case "monthHigh":
+        return "قمة شهرية";
+      case "monthLow":
+        return "قاع شهري";
+      case "round":
+        return "رقم مدوّر";
       default:
         return "";
     }
@@ -541,6 +555,20 @@ export function levelReason(level: Pick<LiquidityLevel, "kind" | "session">, lan
       return "Swing high";
     case "swingLow":
       return "Swing low";
+    case "dailyHigh":
+      return "Daily high";
+    case "dailyLow":
+      return "Daily low";
+    case "weekHigh":
+      return "Weekly high";
+    case "weekLow":
+      return "Weekly low";
+    case "monthHigh":
+      return "Monthly high";
+    case "monthLow":
+      return "Monthly low";
+    case "round":
+      return "Round number";
     default:
       return "";
   }
@@ -570,6 +598,20 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
         return "قمة سوينغ";
       case "swingLow":
         return "قاع سوينغ";
+      case "dailyHigh":
+        return "قمة يومية";
+      case "dailyLow":
+        return "قاع يومي";
+      case "weekHigh":
+        return "قمة أسبوعية";
+      case "weekLow":
+        return "قاع أسبوعي";
+      case "monthHigh":
+        return "قمة شهرية";
+      case "monthLow":
+        return "قاع شهري";
+      case "round":
+        return "رقم مدوّر";
       default:
         return "";
     }
@@ -595,6 +637,20 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
       return "Swing high";
     case "swingLow":
       return "Swing low";
+    case "dailyHigh":
+      return "Daily high";
+    case "dailyLow":
+      return "Daily low";
+    case "weekHigh":
+      return "Weekly high";
+    case "weekLow":
+      return "Weekly low";
+    case "monthHigh":
+      return "Monthly high";
+    case "monthLow":
+      return "Monthly low";
+    case "round":
+      return "Round number";
     default:
       return "";
   }

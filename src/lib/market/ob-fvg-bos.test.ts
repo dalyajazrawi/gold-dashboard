@@ -24,7 +24,7 @@ test("a same-direction gap is labeled in Arabic and a close through it removes i
   assert.equal(gap?.low, 101);
   assert.equal(gap?.high, 103);
   assert.equal(gap?.extendRight, undefined);
-  assert.equal(gap?.t2, start + 22 * 300);
+  assert.equal(gap?.t2, start + 23 * 300);
   assert.equal(gap?.labelEnd, true);
   assert.ok(gap?.stroke);
   assert.ok(open.lines.some((line) => line.p1 === 102 && line.dash));
@@ -122,12 +122,13 @@ test("an old open gap stays on the chart and a new close still adds one", () => 
   const drawn = buildObFvgBos(candles).boxes.filter((box) => box.label === "فجوة شراء");
   assert.ok(drawn.length >= 9);
   const oldest = drawn.find((box) => box.t1 === starts[0]);
-  assert.equal(oldest?.t2, starts[0] + 20 * 300);
+  const lastClosed = candles.filter((candle) => candle.closed).at(-1)?.time ?? 0;
+  assert.equal(oldest?.t2, lastClosed + 300);
   assert.equal(oldest?.extendRight, undefined);
   assert.ok(drawn.some((box) => box.t1 === starts[starts.length - 1]));
   const again = [...candles, bar(cursor, 400, 406, 404, 405), bar(cursor + 1, 405, 408, 406, 407), bar(cursor + 2, 407, 412, 410, 411)];
   const later = buildObFvgBos(again).boxes.filter((box) => box.label === "فجوة شراء");
   assert.ok(later.length >= drawn.length);
-  assert.equal(later.find((box) => box.t1 === starts[0])?.t2, starts[0] + 20 * 300);
+  assert.equal(later.find((box) => box.t1 === starts[0])?.t2, (again.filter((candle) => candle.closed).at(-1)?.time ?? 0) + 300);
   assert.ok(later.some((box) => box.t1 === start + cursor * 300));
 });

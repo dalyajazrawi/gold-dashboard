@@ -156,12 +156,33 @@ function loadBars(
   });
 }
 
+const HIGHER_TTL = 5 * 60 * 1000;
+
+/** Daily and long 4-hour history for the chart only. Reused for five minutes. */
+async function loadDailyBars(): Promise<Candle[]> {
+  try {
+    const rows = await loadBars("higher-daily", { resolution: "1D", bars: 520, seconds: 86400 }, 30, HIGHER_TTL);
+    if (rows.length >= 30) return rows;
+  } catch {
+    /* TradingView sometimes wants "D" instead of "1D". */
+  }
+  return loadBars("higher-daily-d", { resolution: "D", bars: 520, seconds: 86400 }, 30, HIGHER_TTL).catch(() => [] as Candle[]);
+}
+
+export function loadHigherFrames(): Promise<{ daily: Candle[]; zoneH4: Candle[] }> {
+  return Promise.all([
+    loadDailyBars(),
+    loadBars("higher-h4", { resolution: "240", bars: 1600, seconds: 14400 }, 30, HIGHER_TTL).catch(() => [] as Candle[]),
+  ]).then(([daily, zoneH4]) => ({ daily, zoneH4 }));
+}
+
 export async function loadMarket(timeframe: Timeframe): Promise<MarketBundle> {
-  const [chart, fine, h4, minute] = await Promise.all([
+  const [chart, fine, h4, minute, higher] = await Promise.all([
     loadSeries(timeframe),
     timeframe === "5m" ? Promise.resolve(null) : loadSeries("5m"),
     timeframe === "4H" ? Promise.resolve(null) : loadSeries("4H"),
     loadMinute(),
+    loadHigherFrames(),
   ]);
   return {
     symbol: SYMBOL,
@@ -173,6 +194,8 @@ export async function loadMarket(timeframe: Timeframe): Promise<MarketBundle> {
     fine: fine ?? chart,
     h4: h4 ?? chart,
     minute,
+    daily: higher.daily,
+    zoneH4: higher.zoneH4,
   };
 }
 

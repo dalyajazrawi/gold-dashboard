@@ -4,6 +4,8 @@ Arabic-first desk for reading gold structure from real candles. The interface is
 
 Prices are OANDA spot XAUUSD candles, the same series TradingView shows as OANDA:XAUUSD. The gold day starts at 17:00 New York. If the source does not answer, the screen shows an error and does not invent a price.
 
+The chart marks the nearest unswept liquidity level above the last close and the nearest one below it. Candidates come from the loaded chart and from older daily, weekly, and monthly highs and lows (about two years of daily candles, plus a year of 4-hour candles). That history is fetched once and reused for five minutes. A round number is shown only when the nearest real level on that side is more than $15 away. Open daily and 4-hour order blocks and gaps stay on the chart through the current bar, drawn lighter than the chart's own zones. Entry, stop, and target prices do not use this extra history.
+
 Every clock on the screen is Michigan time (America/Detroit), including daylight saving. Opening signals are buy or sell setups from the Asia, London, and New York opens: a break of the first 15 minutes, a liquidity sweep, or a demand or gap retest. Each one shows the entry, a stop of at least $10 (or about $5 when $10 would make the first target pay less than 1R), and the next chart zones at least $2 beyond entry. Levels within $1.50 are one zone. A missing target stays blank. A reached target is marked ✅ and a hit stop is marked ✕.
 
 ## Run

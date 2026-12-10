@@ -105,7 +105,14 @@ export type LiqKind =
   | "eqHigh"
   | "eqLow"
   | "swingHigh"
-  | "swingLow";
+  | "swingLow"
+  | "dailyHigh"
+  | "dailyLow"
+  | "weekHigh"
+  | "weekLow"
+  | "monthHigh"
+  | "monthLow"
+  | "round";
 
 export type LiquidityLevel = {
   id: string;
@@ -116,6 +123,8 @@ export type LiquidityLevel = {
   session?: SessionId;
   hit: boolean;
   hitAt?: number;
+  /** Short date shown in the chart pill, for a level from an older day. */
+  note?: string;
 };
 
 export type LiqBox = {
@@ -210,6 +219,10 @@ export type MarketBundle = {
   h4: Candle[];
   /** One-minute bars for confirming a 5-minute sweep. Absent when the feed has none. */
   minute?: Candle[];
+  /** Daily bars, about two years. Cached and used only for the chart. */
+  daily?: Candle[];
+  /** Longer 4-hour history for chart zones. Cached. */
+  zoneH4?: Candle[];
 };
 
 export type Analysis = {
