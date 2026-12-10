@@ -68,8 +68,10 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private candles: CandleTime[] = [];
   private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
-  private endLabels: { text: string; x: number; prefer: number }[] = [];
+  private endLabels: { text: string; x: number; y: number; w: number; minY: number; maxY: number }[] = [];
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
+  private readonly onView = () => this.requestUpdate?.();
+  private unsubs: Array<() => void> = [];
 
   constructor() {
     const renderer: IPrimitivePaneRenderer = {
@@ -83,9 +85,20 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     this.chart = param.chart;
     this.series = param.series as ISeriesApi<"Candlestick", Time>;
     this.requestUpdate = param.requestUpdate;
+    const timeScale = param.chart.timeScale();
+    timeScale.subscribeVisibleLogicalRangeChange(this.onView);
+    timeScale.subscribeSizeChange(this.onView);
+    param.chart.subscribeCrosshairMove(this.onView);
+    this.unsubs = [
+      () => timeScale.unsubscribeVisibleLogicalRangeChange(this.onView),
+      () => timeScale.unsubscribeSizeChange(this.onView),
+      () => param.chart.unsubscribeCrosshairMove(this.onView),
+    ];
   }
 
   detached(): void {
+    for (const off of this.unsubs) off();
+    this.unsubs = [];
     this.chart = null;
     this.series = null;
     this.requestUpdate = null;
@@ -157,15 +170,17 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       ctx.direction = "ltr";
       if (behind) {
         for (const band of this.bands) this.band(ctx, band, width, height);
+      } else {
+        this.endLabels = [];
       }
       for (const shade of this.shades) {
         if (Boolean(shade.behind) !== behind) continue;
-        this.rect(ctx, shade, width, behind);
+        this.rect(ctx, shade, width, height, behind);
       }
       if (!behind) {
-        for (const line of this.lines) this.segment(ctx, line, width);
+        for (const line of this.lines) this.segment(ctx, line, width, height);
         for (const tag of this.glow) this.glowLabel(ctx, tag, width);
-        this.flushEndLabels(ctx, height);
+        this.flushEndLabels(ctx);
       }
       ctx.restore();
     });
@@ -183,7 +198,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     if (band.label) this.label(ctx, band.label, left + 4, 14, "#e0b15a");
   }
 
-  private rect(ctx: CanvasRenderingContext2D, shade: Shade, width: number, behind: boolean) {
+  private rect(ctx: CanvasRenderingContext2D, shade: Shade, width: number, height: number, behind: boolean) {
     const series = this.series;
     if (!series) return;
     const y1 = series.priceToCoordinate(shade.p1);
@@ -222,7 +237,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       }
     }
     if (shade.label && !behind) {
-      if (shade.labelEnd) this.queueEndLabel(ctx, shade.label, left, right, top, bottom, width);
+      if (shade.labelEnd) this.anchorLabel(ctx, shade.label, left, right, top, bottom, width, height);
       else {
         ctx.save();
         ctx.font = this.font;
@@ -230,43 +245,52 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.restore();
         const x = shade.labelCenter ? left + Math.max(4, (right - left - wide) / 2) : Math.max(left + 4, 4);
         const y = shade.labelCenter ? top + (bottom - top) / 2 : top + 11;
-        this.label(ctx, shade.label, x, y, "#f7fafc");
+        if (right >= 0 && left <= width && bottom >= 0 && top <= height) this.label(ctx, shade.label, x, y, "#f7fafc");
       }
     }
   }
 
-  private queueEndLabel(ctx: CanvasRenderingContext2D, text: string, left: number, right: number, top: number, bottom: number, width: number) {
+  /** Pill stays on the visible part of its box. Recomputed from price/time every draw. */
+  private anchorLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    boxLeft: number,
+    boxRight: number,
+    boxTop: number,
+    boxBottom: number,
+    width: number,
+    height: number,
+  ) {
+    if (boxRight < 0 || boxLeft > width || boxBottom < 0 || boxTop > height) return;
     ctx.save();
     ctx.font = this.endFont();
     if (/[\u0600-\u06FF]/.test(text)) ctx.direction = "rtl";
-    const wide = ctx.measureText(text).width + 12;
+    const pillW = ctx.measureText(text).width + 12;
     ctx.restore();
-    const edge = Math.min(right, width);
-    const x = Math.max(left + 2, Math.min(edge - wide - 4, width - wide - 4));
-    const above = top - 12;
-    const prefer = above >= 10 ? above : bottom + 12;
-    this.endLabels.push({ text, x, prefer });
+    const axisGap = 16;
+    const mid = (boxTop + boxBottom) / 2;
+    let x = boxRight + 4;
+    if (x + pillW > width - axisGap) x = boxRight - pillW - 2;
+    if (x < Math.max(boxLeft, 4)) x = Math.max(boxLeft, 4);
+    if (x + pillW > width - axisGap || x > boxRight + 6) return;
+    const row = 14;
+    const minY = Math.max(row, mid - row);
+    const maxY = Math.min(height - row, mid + row);
+    if (maxY < minY) return;
+    this.endLabels.push({ text, x, y: Math.max(minY, Math.min(maxY, mid)), w: pillW, minY, maxY });
   }
 
-  private flushEndLabels(ctx: CanvasRenderingContext2D, height: number) {
+  private flushEndLabels(ctx: CanvasRenderingContext2D) {
     const pending = this.endLabels.splice(0);
-    const gap = 18;
-    const placed: number[] = [];
-    for (const item of [...pending].sort((a, b) => a.prefer - b.prefer)) {
-      let y = Math.max(10, Math.min(height - 10, item.prefer));
-      for (let step = 0; step < 16 && placed.some((used) => Math.abs(used - y) < gap); step += 1) {
-        const hop = Math.ceil((step + 1) / 2) * gap;
-        const down = item.prefer + hop;
-        const up = item.prefer - hop;
-        const next = step % 2 === 0 ? down : up;
-        if (next >= 10 && next <= height - 10) y = next;
-      }
-      let guard = 0;
-      while (placed.some((used) => Math.abs(used - y) < gap) && guard < 24) {
-        y = Math.min(height - 10, y + gap);
-        guard += 1;
-      }
-      placed.push(y);
+    const placed: { x: number; y: number; w: number }[] = [];
+    const gap = 14;
+    const overlaps = (item: (typeof pending)[number], y: number) =>
+      placed.some((pill) => Math.abs(pill.y - y) < gap && item.x < pill.x + pill.w && item.x + item.w > pill.x);
+    for (const item of [...pending].sort((a, b) => a.y - b.y)) {
+      const options = [item.y, item.y - gap, item.y + gap];
+      const y = options.find((option) => option >= item.minY && option <= item.maxY && !overlaps(item, option));
+      if (y === undefined) continue;
+      placed.push({ x: item.x, y, w: item.w });
       this.label(ctx, item.text, item.x, y, "#f7fafc", true);
     }
   }
@@ -275,7 +299,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     return this.font.replace(/^\d+(\.\d+)?px/, "12px");
   }
 
-  private segment(ctx: CanvasRenderingContext2D, line: OverlayLine, width: number) {
+  private segment(ctx: CanvasRenderingContext2D, line: OverlayLine, width: number, height: number) {
     const series = this.series;
     if (!series) return;
     const x1 = this.xOf(line.t1);
@@ -296,8 +320,10 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.restore();
     if (!line.label) return;
     const y = line.extendRight ? y1 : (y1 + y2) / 2;
-    if (line.labelEnd) this.queueEndLabel(ctx, line.label, Math.min(x1, xEnd), Math.max(x1, xEnd), y, y, width);
-    else this.label(ctx, line.label, (x1 + xEnd) / 2, y, line.color, true);
+    const left = Math.min(x1, xEnd);
+    const right = Math.max(x1, xEnd);
+    if (line.labelEnd) this.anchorLabel(ctx, line.label, left, right, y - 8, y + 8, width, height);
+    else this.anchorLabel(ctx, line.label, left, right, y - 10, y + 10, width, height);
   }
 
   private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {

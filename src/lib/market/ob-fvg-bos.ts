@@ -20,6 +20,8 @@ const NEAR_PRICE = 80;
 /** Filled zones kept on the chart, nearest first. Open zones are not counted against this. */
 const MITIGATED_DRAWN = 4;
 const EXTEND_BARS = 10;
+/** Open zones stop this many bars after they form, or at the latest candle if that is sooner. */
+const ZONE_BARS = 20;
 const DOMINANT_MIN = 0;
 const FVG_SENSITIVITY = 5;
 const FVG_STORED = 20;
@@ -463,7 +465,7 @@ function draw(
 
   for (const ob of shown) {
     const t1 = candles[ob.leftIndex].time;
-    const ended = zoneEnd(candles, ob.mitigatedIndex, rightTime);
+    const ended = zoneEnd(candles, ob.mitigatedIndex, t1, step);
     const split = fade(ob.hasDelta ? VD_TEAL : TEAL, ended.open);
     const bearFill = fade(ob.hasDelta ? VD_RED : RED, ended.open);
     const edge = fade(ob.isBull ? TEAL_EDGE : RED_EDGE, ended.open);
@@ -478,7 +480,6 @@ function draw(
         low: ob.bottom,
         fill: bearFill,
         stroke: edge,
-        extendRight: ended.open,
       });
     } else {
       boxes.push({
@@ -488,7 +489,6 @@ function draw(
         low: ob.bottom,
         fill: fade(ob.isBull ? TEAL : RED, ended.open),
         stroke: edge,
-        extendRight: ended.open,
       });
     }
     boxes.push({
@@ -499,15 +499,14 @@ function draw(
       fill: "rgba(0,0,0,0)",
       label: obLabel(ob),
       labelEnd: true,
-      extendRight: ended.open,
     });
-    if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: ended.time, p2: ob.poc, color: POC, dash: true, width: 1, extendRight: ended.open });
+    if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: ended.time, p2: ob.poc, color: POC, dash: true, width: 1 });
   }
 
   for (const gap of chartZones(fvgs, price, (zone) => zone.top, (zone) => zone.bottom, (zone) => zone.mitigatedIndex === undefined, (zone) => zone.leftIndex)) {
     if (!gap.active && fvgs.some((other) => other.isInversion && other.active && other.top === gap.top && other.bottom === gap.bottom)) continue;
     const t1 = candles[gap.leftIndex].time;
-    const ended = zoneEnd(candles, gap.mitigatedIndex, rightTime);
+    const ended = zoneEnd(candles, gap.mitigatedIndex, t1, step);
     const mid = (gap.top + gap.bottom) / 2;
     const bullGap = gap.isBull;
     const fill = gap.isInversion ? (bullGap ? "rgba(0, 137, 123, 0.38)" : "rgba(242, 54, 69, 0.38)") : bullGap ? LIME : ORANGE;
@@ -521,7 +520,6 @@ function draw(
       stroke: fade(stroke, ended.open),
       label: gap.isInversion ? "فجوة معكوسة" : bullGap ? "فجوة شراء" : "فجوة بيع",
       labelEnd: true,
-      extendRight: ended.open,
     });
     if (!gap.isInversion) {
       lines.push({
@@ -532,7 +530,6 @@ function draw(
         color: bullGap ? LIME_LINE : "rgba(255, 152, 0, 0.95)",
         dash: true,
         width: 1,
-        extendRight: ended.open,
       });
     }
   }
@@ -703,9 +700,10 @@ function chartZones<T>(
   return [...open, ...mitigated];
 }
 
-function zoneEnd(candles: Candle[], mitigatedIndex: number | undefined, rightTime: number) {
-  if (mitigatedIndex === undefined) return { time: rightTime, open: true };
-  return { time: candles[mitigatedIndex]?.time ?? rightTime, open: false };
+function zoneEnd(candles: Candle[], mitigatedIndex: number | undefined, origin: number, step: number) {
+  const last = candles[candles.length - 1]?.time ?? origin;
+  if (mitigatedIndex !== undefined) return { time: candles[mitigatedIndex]?.time ?? last, open: false };
+  return { time: Math.min(origin + step * ZONE_BARS, last), open: true };
 }
 
 function fade(color: string, open: boolean) {
