@@ -15,6 +15,10 @@ import type { Candle, SessionId, SignalTarget } from "./types";
 
 const PIVOT = 5;
 const SHOW_NEAREST = 3;
+/** A filled zone farther than this from the last close is not drawn. Open zones are not aged out. */
+const NEAR_PRICE = 80;
+/** Filled zones kept on the chart, nearest first. Open zones are not counted against this. */
+const MITIGATED_DRAWN = 4;
 const EXTEND_BARS = 10;
 const DOMINANT_MIN = 0;
 const FVG_SENSITIVITY = 5;
@@ -110,9 +114,20 @@ type ObRec = {
   bearPct: number;
   poc: number;
   hasDelta: boolean;
+  /** Closed candle that pierced the block. Entries ignore this and still use `active`. */
+  mitigatedIndex?: number;
 };
 
-type FvgRec = { leftIndex: number; top: number; bottom: number; isBull: boolean; active: boolean; isInversion: boolean };
+type FvgRec = {
+  leftIndex: number;
+  top: number;
+  bottom: number;
+  isBull: boolean;
+  active: boolean;
+  isInversion: boolean;
+  /** Closed candle that filled the gap. Entries ignore this and still use `active`. */
+  mitigatedIndex?: number;
+};
 type BosRec = { startIndex: number; endIndex: number; level: number; isBull: boolean };
 type EqRec = { startIndex: number; endIndex: number; level: number; isHigh: boolean };
 type RetestRec = { barIndex: number; isBull: boolean; obLeftIndex: number; obCreatedIndex: number };
@@ -208,8 +223,9 @@ export function buildObFvgBos(
           : closed[index].close >= gap.top;
       if (!filled) continue;
       gap.active = false;
+      if (gap.mitigatedIndex === undefined) gap.mitigatedIndex = index;
       if (options.showInversion && !gap.isInversion) {
-        inverted.push({ ...gap, isBull: !gap.isBull, active: true, isInversion: true });
+        inverted.push({ ...gap, isBull: !gap.isBull, active: true, isInversion: true, mitigatedIndex: undefined });
       }
     }
     for (const gap of inverted) fvgs.unshift(gap);
@@ -442,45 +458,81 @@ function draw(
   const boxes: ObFvgBox[] = [];
   const lines: ObFvgLine[] = [];
   const markers: ObFvgMarker[] = [];
-  const bull = nearest(obs, true, price);
-  const bear = nearest(obs, false, price);
-  const shown = new Set([...bull, ...bear]);
+  const shown = new Set(chartZones(obs, price, (ob) => ob.top, (ob) => ob.bottom, (ob) => ob.mitigatedIndex === undefined, (ob) => ob.createdIndex));
 
-  for (const ob of [...bear, ...bull]) {
+  for (const ob of shown) {
     const t1 = candles[ob.leftIndex].time;
-    const split = ob.hasDelta ? VD_TEAL : TEAL;
-    const bearFill = ob.hasDelta ? VD_RED : RED;
-    const edge = ob.isBull ? TEAL_EDGE : RED_EDGE;
+    const ended = zoneEnd(candles, ob.mitigatedIndex, rightTime);
+    const split = fade(ob.hasDelta ? VD_TEAL : TEAL, ended.open);
+    const bearFill = fade(ob.hasDelta ? VD_RED : RED, ended.open);
+    const edge = fade(ob.isBull ? TEAL_EDGE : RED_EDGE, ended.open);
     if (ob.hasDelta) {
-      const span = Math.max(rightTime - t1, step);
+      const span = Math.max(ended.time - t1, step);
       const cut = t1 + span * (ob.bullPct / 100);
-      boxes.push({ t1, t2: Math.max(cut, t1), high: ob.top, low: ob.bottom, fill: split, stroke: edge });
-      boxes.push({ t1: Math.min(cut, rightTime), t2: rightTime, high: ob.top, low: ob.bottom, fill: bearFill, stroke: edge, extendRight: true });
+      boxes.push({ t1, t2: Math.min(Math.max(cut, t1), ended.time), high: ob.top, low: ob.bottom, fill: split, stroke: edge });
+      boxes.push({
+        t1: Math.min(cut, ended.time),
+        t2: ended.time,
+        high: ob.top,
+        low: ob.bottom,
+        fill: bearFill,
+        stroke: edge,
+        extendRight: ended.open,
+      });
     } else {
-      boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: ob.isBull ? TEAL : RED, stroke: edge, extendRight: true });
+      boxes.push({
+        t1,
+        t2: ended.time,
+        high: ob.top,
+        low: ob.bottom,
+        fill: fade(ob.isBull ? TEAL : RED, ended.open),
+        stroke: edge,
+        extendRight: ended.open,
+      });
     }
-    boxes.push({ t1, t2: rightTime, high: ob.top, low: ob.bottom, fill: "rgba(0,0,0,0)", label: obLabel(ob), labelEnd: true, extendRight: true });
-    if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: rightTime, p2: ob.poc, color: POC, dash: true, width: 1 });
-  }
-
-  for (const gap of fvgs) {
-    if (!gap.active) continue;
-    const t1 = candles[gap.leftIndex].time;
-    const mid = (gap.top + gap.bottom) / 2;
-    const bullGap = gap.isBull;
     boxes.push({
       t1,
-      t2: fvgRight,
+      t2: ended.time,
+      high: ob.top,
+      low: ob.bottom,
+      fill: "rgba(0,0,0,0)",
+      label: obLabel(ob),
+      labelEnd: true,
+      extendRight: ended.open,
+    });
+    if (ob.hasDelta) lines.push({ t1, p1: ob.poc, t2: ended.time, p2: ob.poc, color: POC, dash: true, width: 1, extendRight: ended.open });
+  }
+
+  for (const gap of chartZones(fvgs, price, (zone) => zone.top, (zone) => zone.bottom, (zone) => zone.mitigatedIndex === undefined, (zone) => zone.leftIndex)) {
+    if (!gap.active && fvgs.some((other) => other.isInversion && other.active && other.top === gap.top && other.bottom === gap.bottom)) continue;
+    const t1 = candles[gap.leftIndex].time;
+    const ended = zoneEnd(candles, gap.mitigatedIndex, rightTime);
+    const mid = (gap.top + gap.bottom) / 2;
+    const bullGap = gap.isBull;
+    const fill = gap.isInversion ? (bullGap ? "rgba(0, 137, 123, 0.38)" : "rgba(242, 54, 69, 0.38)") : bullGap ? LIME : ORANGE;
+    const stroke = gap.isInversion ? (bullGap ? TEAL_EDGE : RED_EDGE) : bullGap ? LIME_EDGE : ORANGE_EDGE;
+    boxes.push({
+      t1,
+      t2: ended.time,
       high: gap.top,
       low: gap.bottom,
-      fill: gap.isInversion ? (bullGap ? "rgba(0, 137, 123, 0.38)" : "rgba(242, 54, 69, 0.38)") : bullGap ? LIME : ORANGE,
-      stroke: gap.isInversion ? (bullGap ? TEAL_EDGE : RED_EDGE) : bullGap ? LIME_EDGE : ORANGE_EDGE,
+      fill: fade(fill, ended.open),
+      stroke: fade(stroke, ended.open),
       label: gap.isInversion ? "فجوة معكوسة" : bullGap ? "فجوة شراء" : "فجوة بيع",
       labelEnd: true,
-      extendRight: true,
+      extendRight: ended.open,
     });
     if (!gap.isInversion) {
-      lines.push({ t1, p1: mid, t2: fvgRight, p2: mid, color: bullGap ? LIME_LINE : "rgba(255, 152, 0, 0.95)", dash: true, width: 1, extendRight: true });
+      lines.push({
+        t1,
+        p1: mid,
+        t2: ended.time,
+        p2: mid,
+        color: bullGap ? LIME_LINE : "rgba(255, 152, 0, 0.95)",
+        dash: true,
+        width: 1,
+        extendRight: ended.open,
+      });
     }
   }
 
@@ -606,7 +658,10 @@ function updateObs(candles: Candle[], index: number, obs: ObRec[], retests: Rete
   for (const ob of obs) {
     if (!ob.active) continue;
     const pierced = ob.isBull ? bar.low < ob.bottom : bar.high > ob.top;
-    if (pierced) ob.active = false;
+    if (pierced) {
+      ob.active = false;
+      if (ob.mitigatedIndex === undefined) ob.mitigatedIndex = index;
+    }
     if (!prev || index - 1 <= ob.createdIndex) continue;
     const retest = ob.isBull
       ? prev.open > ob.top && prev.close > ob.top && prev.low <= ob.top && prev.low >= ob.bottom
@@ -623,6 +678,38 @@ function updateObs(candles: Candle[], index: number, obs: ObRec[], retests: Rete
 
 function recentFvg(fvgs: FvgRec[], isBull: boolean, index: number) {
   return fvgs.some((gap) => gap.active && gap.isBull === isBull && index - gap.leftIndex <= CONFLUENCE_WINDOW);
+}
+
+function chartZones<T>(
+  zones: T[],
+  price: number,
+  highOf: (zone: T) => number,
+  lowOf: (zone: T) => number,
+  isOpen: (zone: T) => boolean,
+  born: (zone: T) => number,
+): T[] {
+  const distance = (zone: T) => {
+    const top = Math.max(highOf(zone), lowOf(zone));
+    const bottom = Math.min(highOf(zone), lowOf(zone));
+    if (price >= bottom && price <= top) return 0;
+    return price > top ? price - top : bottom - price;
+  };
+  const open = zones.filter(isOpen);
+  const mitigated = zones
+    .filter((zone) => !isOpen(zone) && distance(zone) <= NEAR_PRICE)
+    .sort((a, b) => distance(a) - distance(b) || born(b) - born(a))
+    .slice(0, MITIGATED_DRAWN);
+  return [...open, ...mitigated];
+}
+
+function zoneEnd(candles: Candle[], mitigatedIndex: number | undefined, rightTime: number) {
+  if (mitigatedIndex === undefined) return { time: rightTime, open: true };
+  return { time: candles[mitigatedIndex]?.time ?? rightTime, open: false };
+}
+
+function fade(color: string, open: boolean) {
+  if (open) return color;
+  return color.replace(/rgba\(([^)]+?)\s*,\s*[\d.]+\)/, "rgba($1, 0.16)");
 }
 
 function nearest(obs: ObRec[], isBull: boolean, price: number) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyCandleTick, quoteAction } from "./tick";
+import { applyCandleTick, mergeRolledChart, quoteAction, rollChart } from "./tick";
 import type { Candle } from "./types";
 
 function candle(time: number, close: number): Candle {
@@ -23,4 +23,17 @@ test("a newer quote means the bar rolled, and an older one is ignored", () => {
   assert.equal(quoteAction(200, 100), "ignore");
   const candles = [candle(200, 12)];
   assert.equal(applyCandleTick(candles, candle(500, 20)), candles);
+});
+
+test("a rolled bar closes the finished candle and keeps it when the refetch is behind", () => {
+  const candles = [candle(100, 10), candle(200, 12)];
+  const rolled = rollChart(candles, candle(500, 20));
+  assert.equal(rolled[1]?.closed, true);
+  assert.equal(rolled[2]?.time, 500);
+  assert.equal(rolled[2]?.closed, false);
+  assert.equal(candles[1]?.closed, false);
+  const stale = mergeRolledChart(rolled, [candle(100, 10), { ...candle(200, 12), closed: true }]);
+  assert.equal(stale.at(-1)?.time, 500);
+  const fresh = mergeRolledChart(rolled, [candle(100, 10), candle(200, 12), candle(500, 21)]);
+  assert.equal(fresh.at(-1)?.close, 21);
 });

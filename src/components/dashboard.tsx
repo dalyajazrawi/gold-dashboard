@@ -34,7 +34,7 @@ import { I18nProvider, levelReason, useI18n } from "@/lib/i18n";
 import { DEFAULT_LAYERS, type Layers } from "@/lib/layers";
 import { analyze } from "@/lib/market/analyze";
 import { stabilizeSignals } from "@/lib/market/signals";
-import { quoteAction } from "@/lib/market/tick";
+import { mergeRolledChart, quoteAction, rollChart } from "@/lib/market/tick";
 import type { Candle, MarketBundle, Signal, Timeframe } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
 
@@ -105,7 +105,11 @@ function Desk() {
       const body = (await response.json()) as MarketBundle & { error?: string };
       if (id !== request.current) return;
       if (!response.ok || !Array.isArray(body.chart) || body.chart.length === 0) throw new Error(body.error || "market");
-      setBundle(body);
+      setBundle((current) => {
+        if (!current || current.timeframe !== body.timeframe) return body;
+        const chart = mergeRolledChart(current.chart, body.chart);
+        return { ...body, chart, fine: body.timeframe === "5m" ? chart : body.fine };
+      });
       setError(false);
       setStale(false);
     } catch {
@@ -138,6 +142,11 @@ function Desk() {
         if (stop || !response.ok || !body.candle) return;
         const action = quoteAction(bundleRef.current?.chart.at(-1)?.time, body.candle.time);
         if (action === "roll") {
+          const current = bundleRef.current;
+          if (current && current.timeframe === tf) {
+            const chart = rollChart(current.chart, body.candle);
+            setBundle({ ...current, chart, fine: current.timeframe === "5m" ? chart : current.fine, fetchedAt: Date.now() });
+          }
           void load(tf, true);
           return;
         }

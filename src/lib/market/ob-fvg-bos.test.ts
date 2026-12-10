@@ -28,10 +28,10 @@ test("a same-direction gap is labeled in Arabic and a close through it removes i
   assert.ok(gap?.stroke);
   assert.ok(open.lines.some((line) => line.p1 === 102 && line.dash));
   const closed = [...candles, bar(23, 103.6, 103.8, 100, 100.5)];
-  assert.equal(
-    buildObFvgBos(closed).boxes.some((box) => box.low === 101 && box.high === 103),
-    false,
-  );
+  const filled = buildObFvgBos(closed).boxes.find((box) => box.low === 101 && box.high === 103);
+  assert.ok(filled);
+  assert.equal(filled?.extendRight, false);
+  assert.equal(filled?.t2, start + 23 * 300);
 });
 
 test("a filled gap can be drawn as an inversion when that input is on", () => {
@@ -42,7 +42,9 @@ test("a filled gap can be drawn as an inversion when that input is on", () => {
   candles.push(bar(23, 103.6, 103.8, 100, 100.5));
   const model = buildObFvgBos(candles, { showInversion: true });
   assert.equal(model.boxes.some((box) => box.low === 101 && box.high === 103 && box.label === "فجوة شراء"), false);
-  assert.ok(model.boxes.some((box) => box.label === "فجوة معكوسة"));
+  const inversion = model.boxes.find((box) => box.label === "فجوة معكوسة");
+  assert.ok(inversion);
+  assert.equal(inversion?.extendRight, true);
 });
 
 test("a forming candle cannot remove a gap", () => {
@@ -75,8 +77,12 @@ test("a break of a swing high draws a structure label and a bullish order block"
   const block = model.boxes.find((box) => box.label?.startsWith("أوردر بلوك شراء"));
   assert.ok(model.lines.some((line) => line.label === "كسر هيكل"));
   assert.ok(block);
-  candles.push(bar(33, 110.6, 110.8, block.low - 0.4, 110.2));
-  assert.equal(buildObFvgBos(candles).boxes.some((box) => box.label?.startsWith("أوردر بلوك شراء")), false);
+  const piercedAt = 33;
+  candles.push(bar(piercedAt, 110.6, 110.8, block.low - 0.4, 110.2));
+  const faded = buildObFvgBos(candles).boxes.find((box) => box.label?.startsWith("أوردر بلوك شراء"));
+  assert.ok(faded);
+  assert.equal(faded?.extendRight, false);
+  assert.equal(faded?.t2, start + piercedAt * 300);
 });
 
 test("the first target stays between 1.5R and 2.5R, or falls back to 2R", () => {
@@ -92,21 +98,33 @@ function targetsPrice(targets: { price: number }[], index: number) {
   return targets[index - 1].price;
 }
 
-test("at most three active bullish order blocks are drawn", () => {
-  const candles = quiet(40);
-  let cursor = 40;
-  for (let block = 0; block < 5; block += 1) {
-    const peak = 120 + block * 5;
-    candles.push(bar(cursor, peak - 8, peak - 6, peak - 9, peak - 7));
+test("an old open gap stays on the chart and a new close still adds one", () => {
+  const candles = quiet(20);
+  let cursor = 20;
+  const starts: number[] = [];
+  for (let gap = 0; gap < 9; gap += 1) {
+    const base = 100 + gap * 20;
+    const born = cursor;
+    candles.push(bar(cursor, base, base + 1, base, base + 0.8));
     cursor += 1;
-    for (let pad = 0; pad < 5; pad += 1) {
-      candles.push(bar(cursor, peak - 10, peak - 8, peak - 11, peak - 9));
+    candles.push(bar(cursor, base + 0.8, base + 2, base + 0.9, base + 1.7));
+    cursor += 1;
+    candles.push(bar(cursor, base + 1.7, base + 6, base + 4, base + 5.5));
+    starts.push(start + born * 300);
+    cursor += 1;
+    for (let pad = 0; pad < 4; pad += 1) {
+      candles.push(bar(cursor, base + 5.5, base + 6, base + 5, base + 5.4));
       cursor += 1;
     }
-    candles[cursor - 8] = bar(cursor - 8, peak - 4, peak, peak - 5, peak - 1);
-    candles.push(bar(cursor, peak - 2, peak + 1, peak - 3, peak + 0.5));
-    cursor += 1;
   }
-  const bull = buildObFvgBos(candles).boxes.filter((box) => box.label?.startsWith("أوردر بلوك شراء"));
-  assert.ok(bull.length <= 3);
+  const drawn = buildObFvgBos(candles).boxes.filter((box) => box.label === "فجوة شراء");
+  assert.ok(drawn.length >= 9);
+  assert.ok(drawn.every((box) => box.extendRight));
+  assert.ok(drawn.some((box) => box.t1 === starts[0]));
+  assert.ok(drawn.some((box) => box.t1 === starts[starts.length - 1]));
+  const again = [...candles, bar(cursor, 400, 406, 404, 405), bar(cursor + 1, 405, 408, 406, 407), bar(cursor + 2, 407, 412, 410, 411)];
+  const later = buildObFvgBos(again).boxes.filter((box) => box.label === "فجوة شراء");
+  assert.ok(later.length >= drawn.length);
+  assert.ok(later.some((box) => box.t1 === starts[0] && box.extendRight));
+  assert.ok(later.some((box) => box.t1 === start + cursor * 300 && box.extendRight));
 });
