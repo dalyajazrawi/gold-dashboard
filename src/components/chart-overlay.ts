@@ -38,6 +38,8 @@ export type OverlayLine = {
   width?: number;
   label?: string;
   extendRight?: boolean;
+  /** Pill sits at the right edge of the pane, off the candles. */
+  labelEnd?: boolean;
 };
 
 export type Band = {
@@ -292,7 +294,10 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.lineTo(xEnd, line.extendRight ? y1 : y2);
     ctx.stroke();
     ctx.restore();
-    if (line.label) this.label(ctx, line.label, (x1 + xEnd) / 2, (y1 + (line.extendRight ? y1 : y2)) / 2, line.color);
+    if (!line.label) return;
+    const y = line.extendRight ? y1 : (y1 + y2) / 2;
+    if (line.labelEnd) this.queueEndLabel(ctx, line.label, Math.min(x1, xEnd), Math.max(x1, xEnd), y, y, width);
+    else this.label(ctx, line.label, (x1 + xEnd) / 2, y, line.color, true);
   }
 
   private glowLabel(ctx: CanvasRenderingContext2D, tag: GlowLabel, width: number) {

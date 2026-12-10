@@ -60,6 +60,7 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
   entry: string;
   stop: string;
   tp: string;
+  liquiditySwept: string;
 }) {
   const shades: Shade[] = [];
   const bands: Band[] = [];
@@ -217,18 +218,33 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
       });
     }
   }
+  const segments = [...(layers.obFvgBos ? analysis.obFvgBos.lines : [])];
   if (layers.liquidity) {
     for (const level of analysis.chartLevels) {
-      if (price !== null && !nearPrice(price, level.price, level.price)) continue;
-      const nearest = level.id === analysis.nearest?.id;
-      const title = levelShort(level, lang);
-      lines.push({
-        price: level.price,
-        color: "#c9a6ff",
-        title: nearest ? `${title} · ${labels.targetTag}` : title,
-        style: nearest ? LineStyle.Solid : LineStyle.Dashed,
-        width: nearest ? 2 : 1,
-        role: "other",
+      segments.push({
+        t1: level.formedAt,
+        p1: level.price,
+        t2: level.formedAt,
+        p2: level.price,
+        color: "rgba(201, 166, 255, 0.9)",
+        dash: true,
+        width: 1,
+        label: levelShort(level, lang),
+        extendRight: true,
+        labelEnd: true,
+      });
+    }
+    const swept = analysis.sweptLiquidity;
+    if (swept?.hitAt) {
+      segments.push({
+        t1: swept.hitAt,
+        p1: swept.price,
+        t2: swept.hitAt + 300,
+        p2: swept.price,
+        color: "rgba(201, 166, 255, 0.35)",
+        dash: true,
+        width: 1,
+        label: `${levelShort(swept, lang)} ✅ ${labels.liquiditySwept}`,
       });
     }
   }
@@ -252,7 +268,6 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
       role: "other",
     });
   }
-  const segments = layers.obFvgBos ? analysis.obFvgBos.lines : [];
   if (layers.obFvgBos) {
     for (const box of analysis.obFvgBos.boxes) {
       shades.push({
@@ -489,6 +504,7 @@ export const ChartView = forwardRef<
         entry: t.entry,
         stop: t.stop,
         tp: t.tp,
+        liquiditySwept: t.liquiditySwept,
       });
       const times = candles.map((candle) => candle.time);
       const timeSet = new Set(times);

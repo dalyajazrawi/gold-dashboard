@@ -231,6 +231,8 @@ export type Analysis = {
   bullets: SilverBullet[];
   levels: LiquidityLevel[];
   chartLevels: LiquidityLevel[];
+  /** The newest swept liquidity level, drawn once at the candle that took it. */
+  sweptLiquidity: LiquidityLevel | null;
   tableLevels: LiquidityLevel[];
   boxes: LiqBox[];
   journal: JournalEntry[];

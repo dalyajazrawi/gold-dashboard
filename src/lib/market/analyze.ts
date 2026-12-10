@@ -8,6 +8,7 @@ import {
   buildJournal,
   buildLevels,
   dealingRange,
+  chartLiquidity,
   displayLevels,
   equalClusters,
   markHits,
@@ -135,6 +136,8 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const projection = price === null ? { path: [], mode: "flat" as const } : projectPath(levels, structure.trend, live);
   const nearest = price === null ? null : pickNearest(levels, structure.trend, live);
   const shown = price === null ? { chart: [], table: [] } : displayLevels(levels, structure.trend, live, dayStart);
+  const closedPrice = closedCandles(chart).at(-1)?.close ?? live;
+  const liquidity = price === null ? { above: null, below: null, swept: null } : chartLiquidity(levels, closedPrice);
   const invalidation =
     structure.trend === "up" && structure.protectedLow !== null
       ? { price: structure.protectedLow, side: "below" as const }
@@ -161,7 +164,8 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
     orbs,
     bullets,
     levels,
-    chartLevels: shown.chart,
+    chartLevels: [liquidity.above, liquidity.below].filter((level): level is NonNullable<typeof level> => level !== null),
+    sweptLiquidity: liquidity.swept,
     tableLevels: shown.table,
     boxes,
     journal: journal.entries,

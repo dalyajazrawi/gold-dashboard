@@ -67,6 +67,7 @@ export type ObFvgLine = {
   width?: number;
   label?: string;
   extendRight?: boolean;
+  labelEnd?: boolean;
 };
 
 export type ObFvgMarker = {

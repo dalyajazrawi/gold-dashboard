@@ -235,6 +235,19 @@ export function pickNearest(levels: LiquidityLevel[], trend: Trend, price: numbe
   return either[0] ?? null;
 }
 
+/**
+ * Chart drawing only. The full level list used for targets is left as it is.
+ * One unswept level above the price and one below. The newest sweep is returned
+ * so the chart can mark it without keeping every old line.
+ */
+export function chartLiquidity(levels: LiquidityLevel[], price: number) {
+  const open = uniquePrices(levels).filter((item) => !item.hit);
+  const above = open.filter((item) => item.price > price + 0.05).sort((a, b) => a.price - b.price)[0] ?? null;
+  const below = open.filter((item) => item.price < price - 0.05).sort((a, b) => b.price - a.price)[0] ?? null;
+  const swept = [...levels].filter((item) => item.hit && item.hitAt !== undefined).sort((a, b) => (b.hitAt ?? 0) - (a.hitAt ?? 0))[0] ?? null;
+  return { above, below, swept };
+}
+
 export function displayLevels(levels: LiquidityLevel[], trend: Trend, price: number, dayStart: number) {
   const above = nearestUnhit(levels, "buy", price, 3);
   const below = nearestUnhit(levels, "sell", price, 3);

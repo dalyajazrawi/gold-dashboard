@@ -35,6 +35,7 @@ type Copy = {
   noInvalidation: string;
   protectedLow: string;
   protectedHigh: string;
+  liquiditySwept: string;
   layers: string;
   allOn: string;
   allOff: string;
@@ -168,6 +169,7 @@ const ar: Copy = {
   noInvalidation: "لا مستوى إبطال مؤكد",
   protectedLow: "آخر قاع محمي",
   protectedHigh: "آخر قمة محمية",
+  liquiditySwept: "انسحبت",
   layers: "الطبقات",
   allOn: "تشغيل الكل",
   allOff: "إيقاف الكل",
@@ -320,6 +322,7 @@ const en: Copy = {
   noInvalidation: "No confirmed invalidation",
   protectedLow: "Last protected low",
   protectedHigh: "Last protected high",
+  liquiditySwept: "Swept",
   layers: "Layers",
   allOn: "All on",
   allOff: "All off",
