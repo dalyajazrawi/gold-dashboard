@@ -1,10 +1,12 @@
 import type { CanvasRenderingTarget2D } from "fancy-canvas";
 import type {
+  AutoscaleInfo,
   IChartApiBase,
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
+  ISeriesPrimitiveAxisView,
   SeriesAttachedParameter,
   Time,
   UTCTimestamp,
@@ -60,6 +62,43 @@ export type GlowLabel = {
   color: string;
 };
 
+export type BarSpan = { time: number; high: number; low: number; closed: boolean };
+
+/** A liquidity level or the near edge of an open zone. Drawn in full when it fits, or pinned to the edge when it does not. */
+export type EdgeMark = {
+  /** Near price: the level, or the edge of a zone closest to the market. */
+  price: number;
+  /** Price the autoscale should reach so a slice of a zone is visible. */
+  scalePrice: number;
+  from: number;
+  label: string;
+  color: string;
+};
+
+const REACH = 40;
+
+/** Prices the candle scale should grow to include. A mark already inside the candles is skipped. */
+export function scalePrices(low: number, high: number, marks: Pick<EdgeMark, "price" | "scalePrice">[]): number[] {
+  const span = Math.max(0, high - low);
+  const allowance = Math.max(REACH, span * 1.5);
+  const extra: number[] = [];
+  for (const mark of marks) {
+    const gap = mark.price > high ? mark.price - high : mark.price < low ? low - mark.price : 0;
+    if (gap === 0 || gap > allowance) continue;
+    extra.push(mark.scalePrice);
+  }
+  return extra;
+}
+
+/** Pill for a level that is outside the pane. The arrow points toward that edge. */
+export function edgeLabel(pointUp: boolean, name: string, price: number, from: number): string {
+  const arrow = pointUp ? "↑" : "↓";
+  const sign = price >= from ? "+" : "−";
+  const dist = Math.abs(price - from);
+  const money = dist >= 10 ? String(Math.round(dist)) : dist.toFixed(1);
+  return `${arrow} ${name} ${price.toFixed(2)} (${sign}$${money})`;
+}
+
 export class ChartOverlay implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
   private series: ISeriesApi<"Candlestick", Time> | null = null;
@@ -68,10 +107,14 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   private bands: Band[] = [];
   private lines: OverlayLine[] = [];
   private candles: CandleTime[] = [];
+  private bars: BarSpan[] = [];
+  private edges: EdgeMark[] = [];
   private glow: GlowLabel[] = [];
   private font = "12px sans-serif";
   private endLabels: { text: string; x: number; y: number; w: number; minY: number; maxY: number; priority: number }[] = [];
+  private laid: { y: number; pill: string; axis: string; color: string }[] = [];
   private readonly paneViewsCache: readonly IPrimitivePaneView[];
+  private readonly axisViews: ISeriesPrimitiveAxisView[];
   private readonly onView = () => this.requestUpdate?.();
   private unsubs: Array<() => void> = [];
 
@@ -81,6 +124,15 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       drawBackground: (target) => this.paint(target, true),
     };
     this.paneViewsCache = [{ zOrder: () => "normal", renderer: () => renderer }];
+    this.axisViews = [0, 1, 2, 3].map((index) => ({
+      coordinate: () => -1_000_000,
+      fixedCoordinate: () => this.laid[index]?.y ?? 0,
+      text: () => this.laid[index]?.axis ?? "",
+      textColor: () => "#f7fafc",
+      backColor: () => this.laid[index]?.color ?? "#3e5160",
+      visible: () => this.laid[index] !== undefined,
+      tickVisible: () => false,
+    }));
   }
 
   attached(param: SeriesAttachedParameter<Time>): void {
@@ -110,13 +162,33 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     return this.paneViewsCache;
   }
 
-  setModel(shades: Shade[], bands: Band[], candles: CandleTime[], font: string, glow: GlowLabel[] = [], lines: OverlayLine[] = []) {
+  priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    this.layoutEdges();
+    return this.axisViews;
+  }
+
+  updateAllViews(): void {
+    this.layoutEdges();
+  }
+
+  /** Grow the candle scale to the nearest level or zone edge when it is within $40 or 1.5× the visible candle span. */
+  autoscaleInfo(start: number, end: number): AutoscaleInfo | null {
+    const span = this.visibleSpan(start, end);
+    if (!span) return null;
+    const extra = scalePrices(span.low, span.high, this.edges);
+    if (!extra.length) return null;
+    return { priceRange: { minValue: Math.min(...extra), maxValue: Math.max(...extra) } };
+  }
+
+  setModel(shades: Shade[], bands: Band[], candles: BarSpan[], font: string, glow: GlowLabel[] = [], lines: OverlayLine[] = [], edges: EdgeMark[] = []) {
     this.shades = shades;
     this.bands = bands;
     this.candles = candles;
+    this.bars = candles;
     this.font = font;
     this.glow = glow;
     this.lines = lines;
+    this.edges = edges;
     this.requestUpdate?.();
   }
 
@@ -183,6 +255,8 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         for (const line of this.lines) this.segment(ctx, line, width, height);
         for (const tag of this.glow) this.glowLabel(ctx, tag, width);
         this.flushEndLabels(ctx);
+        this.layoutEdges(height);
+        this.drawEdges(ctx, width);
       }
       ctx.restore();
     });
@@ -352,6 +426,67 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.fillStyle = "#e0b15a";
     ctx.fillText(`${tag.lead} `, right - wordWidth, y);
     ctx.restore();
+  }
+
+  private visibleSpan(start: number, end: number): { low: number; high: number } | null {
+    if (!this.bars.length) return null;
+    const from = Math.max(0, Math.floor(start));
+    const to = Math.min(this.bars.length - 1, Math.ceil(end));
+    let low = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    for (let index = from; index <= to; index += 1) {
+      const bar = this.bars[index];
+      if (!bar?.closed) continue;
+      low = Math.min(low, bar.low);
+      high = Math.max(high, bar.high);
+    }
+    if (!Number.isFinite(low)) {
+      const last = [...this.bars].reverse().find((bar) => bar.closed);
+      if (!last) return null;
+      return { low: last.low, high: last.high };
+    }
+    return { low, high };
+  }
+
+  private layoutEdges(height = this.chart?.paneSize().height ?? 0) {
+    const series = this.series;
+    if (!series || height <= 0) {
+      this.laid = [];
+      return;
+    }
+    const off: { mark: EdgeMark; top: boolean }[] = [];
+    for (const mark of this.edges) {
+      const y = series.priceToCoordinate(mark.price);
+      if (y === null) continue;
+      if (y < 0) off.push({ mark, top: true });
+      else if (y > height) off.push({ mark, top: false });
+    }
+    const laid: { y: number; pill: string; axis: string; color: string }[] = [];
+    const place = (rows: { mark: EdgeMark; top: boolean }[], top: boolean) => {
+      rows.forEach((row, index) => {
+        const y = top ? 14 + index * 22 : height - 14 - index * 22;
+        laid.push({
+          y,
+          pill: edgeLabel(top, row.mark.label, row.mark.price, row.mark.from),
+          axis: row.mark.price.toFixed(2),
+          color: row.mark.color,
+        });
+      });
+    };
+    place(off.filter((row) => row.top), true);
+    place(off.filter((row) => !row.top), false);
+    this.laid = laid;
+  }
+
+  private drawEdges(ctx: CanvasRenderingContext2D, width: number) {
+    for (const item of this.laid) {
+      ctx.save();
+      ctx.font = this.endFont();
+      const wide = ctx.measureText(item.pill).width + 12;
+      ctx.restore();
+      const x = Math.max(8, width - 18 - wide);
+      this.label(ctx, item.pill, x, item.y, "#f7fafc", true);
+    }
   }
 
   private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, strong = false) {

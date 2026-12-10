@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start -p 43123 -H 0.0.0.0",
     "lint": "eslint",
-    "test": "tsx --test src/lib/market/*.test.ts src/lib/alerts.test.ts src/lib/countdown.test.ts"
+    "test": "tsx --test src/lib/market/*.test.ts src/lib/alerts.test.ts src/lib/countdown.test.ts src/components/chart-scale.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

@@ -25,10 +25,10 @@ import { visibleGaps, visibleOrbs, visibleZones } from "@/lib/market/display";
 import { chartSignal } from "@/lib/market/signals";
 import { preferTargetLabels } from "@/lib/market/target-labels";
 import type { Layers } from "@/lib/layers";
-import type { Analysis, Candle } from "@/lib/market/types";
+import type { Analysis, Candle, LiquidityLevel } from "@/lib/market/types";
 import { tradingDayId } from "@/lib/market/time";
 import { CandleCountdown } from "./candle-countdown";
-import { ChartOverlay, type Band, type GlowLabel, type Shade } from "./chart-overlay";
+import { ChartOverlay, type Band, type EdgeMark, type GlowLabel, type Shade } from "./chart-overlay";
 
 export type ChartHandle = {
   fit: () => void;
@@ -295,7 +295,8 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
     }
   }
   const ordered = preferTargetLabels(lines);
-  const scale = zoneScale(price, shades, analysis.chartLevels);
+  const closed = [...candles].reverse().find((candle) => candle.closed);
+  const from = closed?.close ?? null;
   return {
     shades,
     bands,
@@ -313,30 +314,50 @@ function scene(analysis: Analysis, candles: Candle[], layers: Layers, lang: "ar"
     glow,
     segments,
     vwap: layers.vwap ? analysis.vwap : [],
-    scale,
+    edges: from === null ? [] : chartEdges(from, layers.liquidity ? analysis.chartLevels : [], layers.obFvgBos ? analysis.obFvgBos.boxes : [], lang),
   };
 }
 
-/** Pull the price scale just far enough to show the near edge of a zone within $40. */
-function zoneScale(price: number | null, shades: Shade[], levels: { price: number }[]) {
-  if (price === null) return null;
-  let min = price;
-  let max = price;
-  const reach = 40;
-  const show = 8;
-  for (const shade of shades) {
-    if (!shade.label || shade.behind) continue;
-    const top = Math.max(shade.p1, shade.p2);
-    const bottom = Math.min(shade.p1, shade.p2);
-    if (top < price && price - top <= reach) min = Math.min(min, Math.max(bottom, top - show));
-    if (bottom > price && bottom - price <= reach) max = Math.max(max, Math.min(top, bottom + show));
+function chartEdges(
+  from: number,
+  levels: LiquidityLevel[],
+  boxes: { high: number; low: number; label?: string; open?: boolean }[],
+  lang: "ar" | "en",
+): EdgeMark[] {
+  const marks: EdgeMark[] = levels.map((level) => ({
+    price: level.price,
+    scalePrice: level.price,
+    from,
+    label: `${levelShort(level, lang)}${level.note ? ` ${level.note}` : ""}`,
+    color: "#5c4d86",
+  }));
+  let above: { price: number; far: number; label: string; dist: number } | null = null;
+  let below: { price: number; far: number; label: string; dist: number } | null = null;
+  for (const box of boxes) {
+    if (!box.open || !box.label) continue;
+    const top = Math.max(box.high, box.low);
+    const bottom = Math.min(box.high, box.low);
+    if (bottom > from) {
+      const dist = bottom - from;
+      if (!above || dist < above.dist) above = { price: bottom, far: top, label: box.label, dist };
+    } else if (top < from) {
+      const dist = from - top;
+      if (!below || dist < below.dist) below = { price: top, far: bottom, label: box.label, dist };
+    }
   }
-  for (const level of levels) {
-    if (level.price < price && price - level.price <= reach) min = Math.min(min, level.price - 2);
-    if (level.price > price && level.price - price <= reach) max = Math.max(max, level.price + 2);
+  for (const zone of [above, below]) {
+    if (!zone) continue;
+    const into = Math.min(6, Math.abs(zone.far - zone.price));
+    const higher = zone.price > from;
+    marks.push({
+      price: zone.price,
+      scalePrice: higher ? zone.price + into : zone.price - into,
+      from,
+      label: zone.label,
+      color: "#3e5160",
+    });
   }
-  if (min === price && max === price) return null;
-  return { min, max };
+  return marks;
 }
 
 export const ChartView = forwardRef<
@@ -348,8 +369,6 @@ export const ChartView = forwardRef<
     const chartRef = useRef<IChartApi | null>(null);
     const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
-    const scaleLowRef = useRef<ISeriesApi<"Line"> | null>(null);
-    const scaleHighRef = useRef<ISeriesApi<"Line"> | null>(null);
     const overlayRef = useRef<ChartOverlay | null>(null);
     const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
     const linesRef = useRef<IPriceLine[]>([]);
@@ -428,15 +447,6 @@ export const ChartView = forwardRef<
         lastValueVisible: false,
         crosshairMarkerVisible: false,
       });
-      const hiddenLine = {
-        color: "rgba(0,0,0,0)",
-        lineVisible: false,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-      } as const;
-      const scaleLow = chart.addSeries(LineSeries, hiddenLine);
-      const scaleHigh = chart.addSeries(LineSeries, hiddenLine);
       const overlay = new ChartOverlay();
       const countdown = new CandleCountdown();
       series.attachPrimitive(overlay);
@@ -461,8 +471,6 @@ export const ChartView = forwardRef<
       chartRef.current = chart;
       seriesRef.current = series;
       vwapRef.current = vwap;
-      scaleLowRef.current = scaleLow;
-      scaleHighRef.current = scaleHigh;
       overlayRef.current = overlay;
       countdownRef.current = countdown;
       markersRef.current = markers;
@@ -474,8 +482,6 @@ export const ChartView = forwardRef<
         countdownRef.current = null;
         seriesRef.current = null;
         vwapRef.current = null;
-        scaleLowRef.current = null;
-        scaleHighRef.current = null;
         overlayRef.current = null;
         markersRef.current = null;
         linesRef.current = [];
@@ -562,17 +568,6 @@ export const ChartView = forwardRef<
           .filter((point) => tradingDayId(point.time) === analysis.day.date)
           .map((point) => ({ time: point.time as UTCTimestamp, value: point.value })),
       );
-      const older = candles[candles.length - 2];
-      const newer = candles[candles.length - 1];
-      const pad =
-        drawn.scale && older && newer
-          ? (value: number) => [
-              { time: older.time as UTCTimestamp, value },
-              { time: newer.time as UTCTimestamp, value },
-            ]
-          : null;
-      scaleLowRef.current?.setData(pad && drawn.scale ? pad(drawn.scale.min) : []);
-      scaleHighRef.current?.setData(pad && drawn.scale ? pad(drawn.scale.max) : []);
       const series = seriesRef.current;
       const lineKey = drawn.lines.map((line) => `${line.price}|${line.title}|${line.color}|${line.style}`).join(";");
       if (series && lineKey !== lineKeyRef.current) {
@@ -592,10 +587,11 @@ export const ChartView = forwardRef<
       overlayRef.current?.setModel(
         drawn.shades,
         drawn.bands,
-        candles.map((candle) => ({ time: candle.time })),
+        candles.map((candle) => ({ time: candle.time, high: candle.high, low: candle.low, closed: candle.closed })),
         fontRef.current,
         drawn.glow,
         drawn.segments,
+        drawn.edges,
       );
     }, [analysis, layers, lang, t, candles]);
 
