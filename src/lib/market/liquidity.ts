@@ -197,6 +197,8 @@ const LEVEL_RANK: Record<LiquidityLevel["kind"], number> = {
   eqLow: 2,
   h4High: 3,
   h4Low: 3,
+  swingHigh: 4,
+  swingLow: 4,
 };
 
 function uniquePrices(levels: LiquidityLevel[], tolerance = 0.3) {
@@ -240,6 +242,60 @@ export function pickNearest(levels: LiquidityLevel[], trend: Trend, price: numbe
  * One unswept level above the price and one below. The newest sweep is returned
  * so the chart can mark it without keeping every old line.
  */
+/**
+ * Levels the chart may show. The list passed into signals is not modified.
+ * Adds confirmed swing highs and lows, and the running high and low of a session
+ * that is still open, from closed candles only.
+ */
+export function displayLiquidityCandidates(input: {
+  levels: LiquidityLevel[];
+  candles: Candle[];
+  swings: Swing[];
+  sessions: SessionWindow[];
+  nowSec: number;
+}): LiquidityLevel[] {
+  const closed = closedCandles(input.candles).filter((candle) => candle.closed);
+  const extras: LiquidityLevel[] = [];
+  for (const swing of input.swings) {
+    extras.push({
+      id: `swing-${swing.kind}-${swing.time}`,
+      price: swing.price,
+      kind: swing.kind === "high" ? "swingHigh" : "swingLow",
+      side: swing.kind === "high" ? "buy" : "sell",
+      formedAt: swing.time,
+      hit: false,
+    });
+  }
+  for (const window of input.sessions) {
+    if (window.start > input.nowSec || window.end <= input.nowSec) continue;
+    const rows = closed.filter((candle) => candle.time >= window.start && candle.time <= input.nowSec);
+    if (rows.length < 2) continue;
+    const formedAt = rows[rows.length - 1].time;
+    extras.push(
+      {
+        id: `sh-live-${window.id}-${window.start}`,
+        price: Math.max(...rows.map((candle) => candle.high)),
+        kind: "sessionHigh",
+        side: "buy",
+        formedAt,
+        session: window.id,
+        hit: false,
+      },
+      {
+        id: `sl-live-${window.id}-${window.start}`,
+        price: Math.min(...rows.map((candle) => candle.low)),
+        kind: "sessionLow",
+        side: "sell",
+        formedAt,
+        session: window.id,
+        hit: false,
+      },
+    );
+  }
+  markHits(extras, [closed]);
+  return [...input.levels, ...extras];
+}
+
 export function chartLiquidity(levels: LiquidityLevel[], price: number) {
   const open = uniquePrices(levels).filter((item) => !item.hit);
   const above = open.filter((item) => item.price > price + 0.05).sort((a, b) => a.price - b.price)[0] ?? null;

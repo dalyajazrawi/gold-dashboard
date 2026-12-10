@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chartLiquidity, markHits } from "./liquidity";
+import { chartLiquidity, displayLiquidityCandidates, markHits } from "./liquidity";
 import type { Candle, LiquidityLevel } from "./types";
 
 function level(partial: Pick<LiquidityLevel, "id" | "price" | "kind" | "side" | "formedAt">): LiquidityLevel {
@@ -46,4 +46,35 @@ test("a closed sweep removes that level and the next unswept one takes its place
   markHits(levels, [forming]);
   assert.equal(levels.find((item) => item.id === "next")?.hit, false);
   assert.equal(chartLiquidity(levels, 100).above?.id, "next");
+});
+
+test("a live session high and a new swing become the nearest levels without touching the signal list", () => {
+  const engine = [
+    level({ id: "pdh", price: 130, kind: "pdh", side: "buy", formedAt: 1 }),
+    level({ id: "pdl", price: 70, kind: "pdl", side: "sell", formedAt: 1 }),
+  ];
+  const candles = [
+    candle(1_000, 101, 99, 100),
+    candle(1_300, 108, 100, 107),
+    candle(1_600, 106, 102, 103),
+    candle(1_900, 105, 101, 104),
+  ];
+  const candidates = displayLiquidityCandidates({
+    levels: engine,
+    candles,
+    swings: [{ index: 1, time: 1_300, price: 108, kind: "high", broken: false }],
+    sessions: [{ id: "usMorning", start: 1_000, end: 5_000 }],
+    nowSec: 2_000,
+  });
+  assert.equal(engine.every((item) => item.hit === false), true);
+  assert.ok(candidates.some((item) => item.kind === "swingHigh" && item.price === 108));
+  assert.ok(candidates.some((item) => item.id.startsWith("sh-live") && item.price === 108));
+  const pair = chartLiquidity(candidates, 104);
+  assert.equal(pair.above?.price, 108);
+  assert.equal(pair.below?.id, "sl-live-usMorning-1000");
+  assert.equal(pair.below?.price, 99);
+  markHits(candidates, [[candle(2_200, 109, 103, 108.5)]]);
+  const rolled = chartLiquidity(candidates, 108.5);
+  assert.equal(rolled.above?.id, "pdh");
+  assert.notEqual(rolled.above?.price, 108);
 });

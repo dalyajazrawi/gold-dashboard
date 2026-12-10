@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyCandleTick, mergeRolledChart, quoteAction, rollChart } from "./tick";
+import { applyCandleTick, mergeRolledChart, quoteAction, rollChart, sealClosedBar } from "./tick";
 import type { Candle } from "./types";
 
 function candle(time: number, close: number): Candle {
@@ -36,4 +36,13 @@ test("a rolled bar closes the finished candle and keeps it when the refetch is b
   assert.equal(stale.at(-1)?.time, 500);
   const fresh = mergeRolledChart(rolled, [candle(100, 10), candle(200, 12), candle(500, 21)]);
   assert.equal(fresh.at(-1)?.close, 21);
+});
+
+test("the wick from the last quote is on the candle that just closed", () => {
+  const candles = [candle(100, 10), candle(200, 12)];
+  const sealed = sealClosedBar(rollChart(candles, candle(500, 20)), { ...candle(200, 13), high: 18, low: 9 });
+  assert.equal(sealed[1]?.closed, true);
+  assert.equal(sealed[1]?.high, 18);
+  assert.equal(sealed[1]?.low, 9);
+  assert.equal(sealed[2]?.time, 500);
 });

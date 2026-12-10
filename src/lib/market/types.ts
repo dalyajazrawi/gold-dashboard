@@ -103,7 +103,9 @@ export type LiqKind =
   | "h4High"
   | "h4Low"
   | "eqHigh"
-  | "eqLow";
+  | "eqLow"
+  | "swingHigh"
+  | "swingLow";
 
 export type LiquidityLevel = {
   id: string;

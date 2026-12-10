@@ -8,6 +8,25 @@ export function quoteAction(lastTime: number | undefined, tickTime: number): "up
   return "update";
 }
 
+/** Put the last live quote onto the candle that just closed, so its wick is what gets swept. */
+export function sealClosedBar(candles: Candle[], sealed: Candle | null): Candle[] {
+  if (!sealed || candles.length < 2) return candles;
+  const index = candles.length - 2;
+  const prior = candles[index];
+  if (!prior || prior.time !== sealed.time) return candles;
+  const next = candles.slice();
+  next[index] = {
+    ...prior,
+    open: sealed.open,
+    high: Math.max(prior.high, sealed.high),
+    low: Math.min(prior.low, sealed.low),
+    close: sealed.close,
+    volume: sealed.volume,
+    closed: true,
+  };
+  return next;
+}
+
 /** The bar that was forming is now closed, and `next` is the new open bar. */
 export function rollChart(candles: Candle[], next: Candle): Candle[] {
   const last = candles[candles.length - 1];

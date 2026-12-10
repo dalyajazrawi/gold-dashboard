@@ -512,6 +512,10 @@ export function levelReason(level: Pick<LiquidityLevel, "kind" | "session">, lan
         return "سيولة شرائية، قمم متساوية";
       case "eqLow":
         return "سيولة بيعية، قيعان متساوية";
+      case "swingHigh":
+        return "قمة سوينغ";
+      case "swingLow":
+        return "قاع سوينغ";
       default:
         return "";
     }
@@ -533,6 +537,10 @@ export function levelReason(level: Pick<LiquidityLevel, "kind" | "session">, lan
       return "Buy-side liquidity, equal highs";
     case "eqLow":
       return "Sell-side liquidity, equal lows";
+    case "swingHigh":
+      return "Swing high";
+    case "swingLow":
+      return "Swing low";
     default:
       return "";
   }
@@ -558,6 +566,10 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
         return "قمم متساوية";
       case "eqLow":
         return "قيعان متساوية";
+      case "swingHigh":
+        return "قمة سوينغ";
+      case "swingLow":
+        return "قاع سوينغ";
       default:
         return "";
     }
@@ -579,6 +591,10 @@ export function levelShort(level: Pick<LiquidityLevel, "kind" | "session">, lang
       return "Equal highs";
     case "eqLow":
       return "Equal lows";
+    case "swingHigh":
+      return "Swing high";
+    case "swingLow":
+      return "Swing low";
     default:
       return "";
   }

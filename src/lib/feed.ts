@@ -6,10 +6,10 @@ const TV_SOCKET = "wss://data.tradingview.com/socket.io/websocket";
 const SYMBOL = "OANDA:XAUUSD";
 
 const SERIES: Record<Timeframe, { resolution: string; bars: number; seconds: number }> = {
-  "5m": { resolution: "5", bars: 800, seconds: 300 },
-  "15m": { resolution: "15", bars: 400, seconds: 900 },
-  "1H": { resolution: "60", bars: 300, seconds: 3600 },
-  "4H": { resolution: "240", bars: 200, seconds: 14400 },
+  "5m": { resolution: "5", bars: 1600, seconds: 300 },
+  "15m": { resolution: "15", bars: 800, seconds: 900 },
+  "1H": { resolution: "60", bars: 500, seconds: 3600 },
+  "4H": { resolution: "240", bars: 300, seconds: 14400 },
 };
 
 type Slot = { at: number; candles: Candle[] };
@@ -66,7 +66,7 @@ export function loadHistory(key: string, resolution: string, bars: number, secon
 }
 
 function loadMinute(): Promise<Candle[]> {
-  return loadBars("1m", { resolution: "1", bars: 4500, seconds: 60 }).catch(() => []);
+  return loadBars("1m", { resolution: "1", bars: 7000, seconds: 60 }).catch(() => []);
 }
 
 /** Latest chart bar only. Never served from the history cache. */

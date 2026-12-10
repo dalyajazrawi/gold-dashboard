@@ -10,6 +10,7 @@ import {
   dealingRange,
   chartLiquidity,
   displayLevels,
+  displayLiquidityCandidates,
   equalClusters,
   markHits,
   pickNearest,
@@ -137,7 +138,14 @@ export function analyze(bundle: MarketBundle, nowSec = Math.floor(Date.now() / 1
   const nearest = price === null ? null : pickNearest(levels, structure.trend, live);
   const shown = price === null ? { chart: [], table: [] } : displayLevels(levels, structure.trend, live, dayStart);
   const closedPrice = closedCandles(chart).at(-1)?.close ?? live;
-  const liquidity = price === null ? { above: null, below: null, swept: null } : chartLiquidity(levels, closedPrice);
+  const liquidityCandidates = displayLiquidityCandidates({
+    levels,
+    candles: chart,
+    swings: structure.swings,
+    sessions,
+    nowSec,
+  });
+  const liquidity = price === null ? { above: null, below: null, swept: null } : chartLiquidity(liquidityCandidates, closedPrice);
   const invalidation =
     structure.trend === "up" && structure.protectedLow !== null
       ? { price: structure.protectedLow, side: "below" as const }

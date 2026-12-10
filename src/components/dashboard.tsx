@@ -34,11 +34,12 @@ import { I18nProvider, levelReason, useI18n } from "@/lib/i18n";
 import { DEFAULT_LAYERS, type Layers } from "@/lib/layers";
 import { analyze } from "@/lib/market/analyze";
 import { stabilizeSignals } from "@/lib/market/signals";
-import { mergeRolledChart, quoteAction, rollChart } from "@/lib/market/tick";
+import { mergeRolledChart, quoteAction, rollChart, sealClosedBar } from "@/lib/market/tick";
 import type { Candle, MarketBundle, Signal, Timeframe } from "@/lib/market/types";
 import type { NewsEvent } from "@/lib/feed";
 
 const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1H", "4H"];
+const BAR_SECONDS: Record<Timeframe, number> = { "5m": 300, "15m": 900, "1H": 3600, "4H": 14400 };
 const SIGNAL_MEMORY = "sikka-open-signals-v17";
 
 function readRememberedSignals(): Signal[] {
@@ -94,6 +95,8 @@ function Desk() {
   const request = useRef(0);
   const bundleRef = useRef<MarketBundle | null>(null);
   const rememberedSignals = useRef<Signal[]>([]);
+  const liveBar = useRef<Candle | null>(null);
+  const lastReload = useRef(0);
   const [memoryReady, setMemoryReady] = useState(false);
   const [tick, setTick] = useState<Candle | null>(null);
   const now = useNow(15_000);
@@ -110,6 +113,7 @@ function Desk() {
         const chart = mergeRolledChart(current.chart, body.chart);
         return { ...body, chart, fine: body.timeframe === "5m" ? chart : body.fine };
       });
+      lastReload.current = Date.now();
       setError(false);
       setStale(false);
     } catch {
@@ -141,16 +145,19 @@ function Desk() {
         const body = (await response.json()) as { candle?: Candle };
         if (stop || !response.ok || !body.candle) return;
         const action = quoteAction(bundleRef.current?.chart.at(-1)?.time, body.candle.time);
+        const age = Date.now() / 1000 - last.time;
         if (action === "roll") {
           const current = bundleRef.current;
           if (current && current.timeframe === tf) {
-            const chart = rollChart(current.chart, body.candle);
+            const chart = sealClosedBar(rollChart(current.chart, body.candle), liveBar.current);
+            liveBar.current = body.candle;
             setBundle({ ...current, chart, fine: current.timeframe === "5m" ? chart : current.fine, fetchedAt: Date.now() });
           }
           void load(tf, true);
           return;
         }
         if (action === "update") {
+          liveBar.current = body.candle;
           chartRef.current?.updateBar(body.candle);
           setTick((prev) =>
             prev &&
@@ -161,16 +168,26 @@ function Desk() {
               ? prev
               : body.candle!,
           );
+          if (age > BAR_SECONDS[tf] + 20 && Date.now() - lastReload.current > 15_000) void load(tf, true);
         }
       } catch {
         // The one-minute refresh still replaces the book.
       }
     };
+    const wake = () => {
+      if (document.visibilityState === "hidden") return;
+      void load(tf, true);
+      void pull();
+    };
     void pull();
     const id = setInterval(() => void pull(), 2_000);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", wake);
     return () => {
       stop = true;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", wake);
     };
   }, [tf, load]);
 
